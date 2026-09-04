@@ -166,7 +166,7 @@ fn game_ids_are_safe_on_any_filesystem() {
             ("", "game"),
         ] {
             proved.expect(
-                gameId(name) == expected,
+                slug(name) == expected,
                 &format!("{name:?} becomes {expected}"),
             );
         }

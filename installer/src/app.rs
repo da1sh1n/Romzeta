@@ -272,7 +272,7 @@ impl Edit {
     /// folder on this cartridge — the same containment check removal makes.
     pub fn start(ctx: &egui::Context, root: &Path, entry: &Entry) -> Option<Edit> {
         let dir = contract::gameDir(root, &entry.exe)?;
-        let slug = contract::slugOf(&entry.exe)?;
+        let game_id = contract::slugOf(&entry.exe)?;
         let mut details = Details::new(ctx, &dir, Some(contract::exeRelative(&entry.exe)?));
         details.name = entry.name.clone();
         details.steam = entry.steam;
@@ -540,8 +540,8 @@ impl App {
         // merged. Renaming produces two entries the user can't tell apart;
         // overwriting destroys an install that may be many gigabytes and may be
         // the only copy. Refusing costs one click — remove the old one first.
-        let slug = contract::slug(&detect::defaultName(&folder));
-        if cartridge::takenSlugs(&self.keptEntries()).contains(&slug) {
+        let game_id = contract::slug(&detect::defaultName(&folder));
+        if cartridge::takenGameIds(&self.keptEntries()).contains(&game_id) {
             self.error = Some(format!(
                 "This cartridge already has a game in games/{game_id}. \
                  Remove it below first, or rename the folder you are adding."
@@ -631,7 +631,7 @@ impl App {
             .drafts
             .iter()
             .map(|draft| PlannedGame {
-                slug: contract::uniqueSlug(&draft.details.name, &mut taken),
+                game_id: contract::uniqueSlug(&draft.details.name, &mut taken),
                 source: draft.source.clone(),
                 name: draft.details.name.trim().to_string(),
                 exeRelative: draft

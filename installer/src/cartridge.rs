@@ -29,7 +29,7 @@ use std::sync::atomic::AtomicBool;
 use common::cartridge as contract;
 
 use crate::catalog::{self, Entry};
-use crate::constants::FREE_SPACE_SLACK;
+use crate::constants::{FREE_SPACE_SLACK, UPLOAD_PROGRESS_FILE};
 use crate::copy;
 use crate::payload;
 use crate::progress;
@@ -211,52 +211,14 @@ pub fn apply(
         removeEntry(root, entry)?;
     }
 
-    // Everything this run created, newest last. Only these are undone on
-    // failure — content that was already on the cartridge is never touched.
+    // Non-resumable artifacts this run created, newest last: covers and edits,
+    // never a game folder. A game cut short keeps its folder and the ledger
+    // beside it — see `apply`'s own doc comment — so only the things that
+    // can't be resumed are undone on a later failure.
     let mut created: Vec<PathBuf> = Vec::new();
 
-    for game in &plan.add {
-        let destination = root.join(contract::GAMES_DIR).join(&game.slug);
-        created.push(destination.clone());
-
-        let result = copy::directory(&game.source, &destination, cancel, &mut |file, bytes| {
-            done += bytes;
-            report(Progress {
-                done,
-                total,
-                label: format!(
-                    "Copying {} — {}",
-                    game.name,
-                    file.file_name().unwrap_or_default().to_string_lossy()
-                ),
-            });
-        });
-        if let Err(e) = result {
-            return Err(unwind(&created, e.message()));
-        }
-
-        // The one file this program adds to a game folder rather than copying
-        // into it. Bare digits: no newline and no BOM, which is what
-        // steam_api.dll's reader and every wrapper around it agree on.
-        //
-        // Not pushed onto `created` — `destination` already is, and unwind takes
-        // the whole folder with it.
-        if let Some(appid) = game.appid {
-            let file = steam::appidFileIn(&destination, &game.exeRelative);
-            if let Err(e) = copy::bytes(&file, appid.to_string().as_bytes()) {
-                return Err(unwind(&created, e.message()));
-            }
-        }
-
-        let cover = root.join(catalog::imagePath(&game.slug, &game.image));
-        created.push(cover.clone());
-        if let Err(e) = copy::single(&game.image, &cover, cancel) {
-            return Err(unwind(&created, e.message()));
-        }
-    }
-
     // Edits move at most one cover each and never touch a game folder, so they
-    // sit after the copying and before the catalog that will name their result.
+    // sit before the copying and before the catalog that will name their result.
     for game in &plan.edit {
         report(Progress {
             done,
@@ -266,12 +228,22 @@ pub fn apply(
             game: None,
         });
         if let Some((source, destination)) = &game.cover {
-            copy::single(source, destination, cancel).map_err(|e| e.message())?;
+            // A cover landing somewhere the catalog does not name yet is this
+            // run's to undo. One replacing a file in place is not undoable, and
+            // is cover art — the trade is worth naming, not worth avoiding.
+            if !destination.exists() {
+                created.push(destination.clone());
+            }
+            if let Err(e) = copy::single(source, destination, cancel) {
+                return Err(unwind(&created, e.message()));
+            }
         }
         // Four bytes of a file the game's own DRM reads, written into a folder
         // that is already on the drive.
-        if let Some((file, appid)) = &game.appid {
-            copy::bytes(file, appid.to_string().as_bytes()).map_err(|e| e.message())?;
+        if let Some((file, appid)) = &game.appid
+            && let Err(e) = copy::bytes(file, appid.to_string().as_bytes())
+        {
+            return Err(unwind(&created, e.message()));
         }
     }
 
@@ -301,7 +273,7 @@ pub fn apply(
     }
 
     for game in &plan.add {
-        let destination = root.join(crate::constants::GAMES_DIR).join(&game.game_id);
+        let destination = root.join(contract::GAMES_DIR).join(&game.game_id);
         let game_total = game.bytes.max(1);
         let mut game_done = 0u64;
 
@@ -310,6 +282,9 @@ pub fn apply(
         progress::Progress::prepare(&destination, UPLOAD_PROGRESS_FILE, &game.source)?;
         let mut ledger = progress::Progress::open(&destination, UPLOAD_PROGRESS_FILE)?;
 
+        // Not pushed onto `created` — a cut-short copy keeps its folder and
+        // ledger for the next run to resume; only the appid file and the cover
+        // below, which aren't resumable, are undone if a later step fails.
         copy::directory(
             &game.source,
             &destination,
@@ -339,18 +314,23 @@ pub fn apply(
                 });
             },
         )
-        .map_err(|e| e.message())?;
+        .map_err(|e| unwind(&created, e.message()))?;
 
         // The one file this program adds to a game folder rather than copying
         // into it. Bare digits: no newline and no BOM, which is what
         // steam_api.dll's reader and every wrapper around it agree on.
         if let Some(appid) = game.appid {
             let file = steam::appidFileIn(&destination, &game.exeRelative);
-            copy::bytes(&file, appid.to_string().as_bytes()).map_err(|e| e.message())?;
+            if let Err(e) = copy::bytes(&file, appid.to_string().as_bytes()) {
+                return Err(unwind(&created, e.message()));
+            }
         }
 
         let cover = root.join(catalog::imagePath(&game.game_id, &game.image));
-        copy::single(&game.image, &cover, cancel).map_err(|e| e.message())?;
+        created.push(cover.clone());
+        if let Err(e) = copy::single(&game.image, &cover, cancel) {
+            return Err(unwind(&created, e.message()));
+        }
 
         // The game is whole, so the catalog may name it. One write per game
         // rather than one at the end: a run that stops after this point leaves a
@@ -415,6 +395,23 @@ pub fn apply(
 /// times in one run and "catalog.json" is what tells the user which step it was.
 fn writeCatalog(root: &Path, entries: &[Entry]) -> Result<(), String> {
     catalog::write(root, entries).map_err(|e| format!("catalog.json: {e}"))
+}
+
+/// Deletes what's in `created` and returns the message to show. Only ever
+/// handed covers, edits and the tail payload writes — never a game folder; see
+/// `apply`'s own doc comment for why those are left for the next run instead.
+///
+/// Failures during the cleanup are swallowed — the original problem is the one
+/// worth reporting, and a second error about it would only bury it.
+fn unwind(created: &[PathBuf], reason: String) -> String {
+    for path in created.iter().rev() {
+        if path.is_dir() {
+            let _ = fs::remove_dir_all(path);
+        } else {
+            let _ = fs::remove_file(path);
+        }
+    }
+    reason
 }
 
 /// Deletes one catalog entry's files. Paths that don't resolve to somewhere

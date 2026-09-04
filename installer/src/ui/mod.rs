@@ -17,7 +17,7 @@ use common::cartridge as contract;
 
 use crate::app::{App, Mode, Screen};
 use crate::catalog::Entry;
-use crate::constants::{BAD, GOOD, WARN};
+use crate::constants::{BAD, BAR_LABEL_WIDTH, GOOD, PROGRESS_BAR_WIDTH, TRUNCATED_PATH_CHARS, WARN};
 use crate::payload;
 use crate::volume::humanBytes;
 use crate::work;

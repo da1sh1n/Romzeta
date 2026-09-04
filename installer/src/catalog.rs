@@ -67,7 +67,7 @@ pub fn imagePath(game_id: &str, source: &Path) -> String {
         .extension()
         .map(|e| e.to_string_lossy().to_ascii_lowercase())
         .unwrap_or_else(|| "png".into());
-    format!("{}/{slug}.{ext}", contract::IMAGES_DIR)
+    format!("{}/{game_id}.{ext}", contract::IMAGES_DIR)
 }
 
 /// A path relative to something, as the catalog spells it: `/` separators, no

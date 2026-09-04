@@ -14,6 +14,12 @@
 // ########## THE REGISTRY ##########
 
 #![cfg(windows)]
+// `HKEY` is a raw pointer, so clippy reads every `root:` parameter here as a safe
+// function dereferencing one. The only values a caller has to pass are the two
+// predefined handles re-exported below — sentinels, not addresses — and making
+// these `unsafe` would spread that word over four crates without making one call
+// safer.
+#![allow(clippy::not_unsafe_ptr_arg_deref)]
 
 use std::ptr;
 

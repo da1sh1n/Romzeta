@@ -24,6 +24,7 @@ pub mod font;
 pub mod image;
 pub mod listener;
 pub mod payload;
+pub mod progress;
 pub mod shell;
 pub mod steam;
 pub mod ui;

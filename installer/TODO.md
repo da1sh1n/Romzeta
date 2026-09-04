@@ -8,7 +8,6 @@ to end on real media. What is left is the Linux target.
 - [ ] Theme screen: edit the launcher's `config.toml` from the wizard, with a live preview.
 - [ ] Launch options per game, in Steam's syntax — extra arguments and `%command%`.
 - [ ] Transfer speed and estimated time left on the working screen.
-- [ ] Resume a failed or cancelled write instead of copying every game again.
 - [ ] A button that checks GitHub releases for a newer installer, and the releases to check against.
 - [ ] Detect whether a game can track achievements when it is added, and record it in the catalog.
 - [ ] Linux target: `/opt` or `~/.local/share` instead of Program Files, a **udev rule**
@@ -78,38 +77,6 @@ The `report` closure is called once per chunk, which is far more often than a di
 change. Sample on a timer instead — recompute the shown figures a few times a second and leave them
 alone in between, or the text is unreadable.
 
-### Resuming a failed write
-
-A write that dies on the last of six games throws away the five that copied fine. `unwind()` in
-[`src/cartridge.rs`](src/cartridge.rs) deletes every path in `created`, and `created` holds the
-whole run. Pressing Write again starts from nothing.
-
-Only the game in flight is unsafe — the ones before it are whole. Narrow `unwind()` to that game's
-folder and cover, and leave the finished ones on the drive. Half a game folder is still worse than
-none; that reasoning holds for one game, not for the run.
-
-**Write `catalog.json` after each game rather than once at the end.** That is what makes resuming
-need no new state. Each write names only games already fully copied, so the ordering guarantee
-`apply()` is built on survives intact, and a failed run leaves a smaller but *correct* cartridge.
-The next run reads it back through the path that already exists: the copied games appear in
-`app.existing`, drop out of `add`, and the plan is the remainder. Nothing is persisted about the
-interrupted run, and a user who never comes back is left with a working cartridge instead of an
-invisible half-written one. The cost is N small catalog writes instead of one.
-
-Cancel gets the same behaviour for free, which is a change in what cancel means — today it promises
-the cartridge is exactly as it was. Say so on the working screen, and reword the guarantee in
-`apply()`'s comment along with it.
-
-Resuming *within* one game is a second step and only worth it for the case that hurts: a 60 GB game
-failing at 55. It belongs in `copy::directory` — skip a destination file whose size matches the
-source, delete the one file that was in flight rather than the folder. Size matching is not proof of
-identical content, so it is a deliberate trade, and the interrupted file is the one case it would
-get wrong, which is exactly the file being deleted.
-
-The UI half: a failed write lands on Done with the error in `outcome`
-([`src/app.rs`](src/app.rs)). That screen needs a Retry that rebuilds the plan against the drive as
-it now stands, instead of sending the user back through the wizard.
-
 ## Updates from GitHub releases
 
 `updateLauncher` and `updateKeeper` in [`src/app.rs`](src/app.rs) refresh a cartridge from the
@@ -126,20 +93,81 @@ only place the installer touches the network, and only on the button.
 
 ## Achievements
 
-Steam is the only source, and the answer is a file beside the exe — which `detect::scan` already
-walks past. Deciding here is what spares the launcher an undecided state to resolve later.
+An achievement is capturable only where the game hands it to a **library**, because a library is a
+DLL beside the exe and a DLL beside the exe can be shimmed. That is the whole detection rule, and it
+is why the marker list below is filenames rather than libraries. A GOG or itch build is very often a
+Steam build with the DRM stripped, so the first marker catches far more DRM-free games than its name
+suggests.
 
-- [ ] A marker list in [`src/constants.rs`](src/constants.rs): `steam_api64.dll` and `steam_api.dll`
-      to begin with. Filenames, not libraries — a new marker is a line in the list.
+| `source` | Marker beside the exe | Capture | Push | Shim cost |
+| --- | --- | --- | --- | --- |
+| `steam` | `steam_api64.dll`, `steam_api.dll` | yes | **yes** | first |
+| `galaxy` | `Galaxy64.dll`, `Galaxy.dll`, `GalaxyCSharpGlue.dll` | later | never | small — one `IStats` |
+| `eos` | `EOSSDK-Win64-Shipping.dll`, `EOSSDK-Win32-Shipping.dll` | later | never | large — a wide C API |
+| `none` | nothing in the list | **no** | no | — |
+
+Push is Steam-only and stays that way. Galaxy and EOS both authenticate with a per-game client id
+and secret compiled into the game's own binary, which we have no way to obtain — a wall, not a
+missing feature.
+
+A game that draws its own achievement popup and keeps the result in its own save file exposes
+nothing to hook: no API, no DLL, no convention, and no Ludusavi-equivalent database of achievement
+locations to embed the way the saves plan embeds one. Report `none` and say so. An honest "nothing
+can read this" beats a card that shows zero unlocked forever.
+
+- [ ] A marker list in [`src/constants.rs`](src/constants.rs), the four rows above. Filenames, not
+      libraries — a new marker is a line in the list.
 - [ ] Look for one beside the exe during `detect::scan` in [`src/detect.rs`](src/detect.rs).
-- [ ] `tracks_achievements` on `Entry` in [`src/catalog.rs`](src/catalog.rs), written from that
-      check. `#[serde(default, skip_serializing_if = "isFalse")]`, the shape `steam` already uses.
-- [ ] "Achievements tracked on this game." under the app id in
-      [`src/ui/games.rs`](src/ui/games.rs). A label, not a checkbox.
+- [ ] `source` and `tracks_achievements` on `Entry` in [`src/catalog.rs`](src/catalog.rs), written
+      from that check. `#[serde(default, skip_serializing_if = ...)]`, the shape `steam` already uses.
+- [ ] **"Track achievements on the cartridge"** in [`src/ui/games.rs`](src/ui/games.rs) — pre-ticked
+      when a marker matched, unticked and disabled when none did, with the detected source named
+      underneath so the player knows why. *A checkbox, superseding the label this section used to
+      ask for: a label cannot be turned off, and replacing a game's DLL is invasive enough that it
+      should be refusable.*
+- [ ] "This game keeps its achievements to itself — nothing can read them." for a `none`.
+- [ ] **"Start from my Steam progress"**, offered only when the box above is ticked, `source` is
+      `steam`, and an app id is known. See below.
+
+### Starting from Steam progress
+
+A cartridge that starts empty tells the player they have unlocked nothing in a game they have played
+for years. This seeds it from what this PC already knows — and it is the one place the installer
+reads the player's Steam account rather than the game's files.
+
+**Achievements: no Web API, no key, no network.** After the game is copied, `steam_appid.txt` is
+written ([`src/steam.rs`](src/steam.rs)) and the shim is installed, run the cartridge's own
+`keeper.exe --sync --pull-only` once for that game. The store is empty, so nothing is pushed and the
+pull fills it from the live client — the same code path as the launcher's button, not a second
+implementation. Steam not running is a plain line in the summary, not a failed write.
+
+**Playtime is not in that API at all.** It is on disk, in
+`<steam>/userdata/<accountid>/config/localconfig.vdf` under
+`Software / Valve / Steam / apps / <appid> / Playtime`, in **minutes**.
+[`src/steam.rs`](src/steam.rs) already holds the KeyValues line reader this needs — the one
+`manifest` and `quotedPair` serve for `.acf` files. `<steam>` and `<accountid>` come from
+`common::steam`; `ActiveUser` under Steam's `ActiveProcess` key *is* the 32-bit account id, which is
+the folder name, and the launcher already reads it.
+
+- [ ] Run the seed sync per game, after the copy and the shim, inside the existing work/progress
+      reporting rather than beside it.
+- [ ] `seedPlaytime` in [`src/steam.rs`](src/steam.rs) — the `localconfig.vdf` read.
+- [ ] Write `seeded_playtime_seconds`, once. Never re-read it when editing an existing cartridge, or
+      a second pass double-counts.
+- [ ] The three limits below as UI copy on the checkbox, not only in this file.
+
+### What sync cannot do — say it on the screen
+
+- **Unlock times are not carried over.** Steam stamps a pushed achievement "now" and offers no way
+  to backdate one; a pulled one carries no readable time either. The cartridge keeps the real times.
+- **Steam counts a sync as playing the game** — the profile briefly says "Playing *name*" and a
+  minute or two lands on it.
+- **Cartridge playtime can never be pushed back.** Steam counts only time it observed itself, so the
+  seed is a one-way snapshot for display.
 
 ## Saves system — parked until `2.x.y`
 
-The cartridge is growing a `save/<slug>/<profile>/` tree, and the installer is the piece that knows
+The cartridge is growing a `save/<game_id>/<profile>/` tree, and the installer is the piece that knows
 *where* each game keeps its saves. It embeds the Ludusavi manifest (MIT, compiled from
 PCGamingWiki — file paths and registry keys for over ten thousand games), matches the games being
 written to a cartridge, and records the answer in `catalog.json`. After that the launcher never

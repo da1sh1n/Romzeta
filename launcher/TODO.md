@@ -45,6 +45,8 @@ is built. Nothing here may delay startup.
 - [ ] A missing or unreadable store means "no achievements yet", not an error under a cover.
 - [ ] Flag a missing or stock `steam_api` beside a game whose flag is true — the next run would
       record nothing.
+- [ ] `source` from the catalog — `steam`, `galaxy`, `eos` or `none` — rides through to the page
+      beside it. It is what decides whether the card offers a sync at all.
 
 ## Stats card — right click
 
@@ -58,11 +60,36 @@ section above loads.
 - [ ] No achievement half at all when `tracks_achievements` is false — never an empty list.
 - [ ] Suppress the browser's own context menu, and keep Escape and the cursor ring working while a
       card is flipped.
+- [ ] Time played splits in two when `seeded_playtime_seconds` is set — what Steam already had, and
+      what this cartridge has added since.
+- [ ] The sync button under the achievement list, and the line that goes with it. Per `source`:
+      `steam` gets **Sync to Steam** with *"Needs Steam running and signed in."* under it, **always
+      visible** and not only after a failure; `galaxy` and `eos` get no button and *"Tracked on the
+      cartridge only — GOG Galaxy has no way to accept these."* Silence there would read as a bug.
+
+## Sync button
+
+Pushes this game's captured unlocks onto Steam and pulls back anything Steam already had. The work
+is [`../keeper/TODO.md`](../keeper/TODO.md#sync-to-steam); this is the half the player touches.
+
+Keeper is `#![windows_subsystem = "windows"]`, so there is no console to read. Take the result from
+the exit code and re-read `stats.toml` to repaint the card — the store is the only channel, and it
+is the thing being changed anyway.
+
+- [ ] `keeper::spawnSync` beside `keeper::spawn` in [`src/keeper.rs`](src/keeper.rs). Same exe, but
+      **waited on** rather than detached — the keepalive spawn is fire-and-forget and this is not.
+- [ ] An IPC message in [`src/ui.rs`](src/ui.rs), off the card.
+- [ ] A worker thread: `steam::ensureRunning` first ([`src/steam.rs`](src/steam.rs), up to
+      `STEAM_WAIT`), then the spawn. Nothing here may touch the main thread while the page repaints.
+- [ ] Three states through the existing `UserEvent` path — idle, "syncing…", and the one-line
+      outcome, in the same slot a launch failure already uses.
+- [ ] Refuse the button when `source` is not `steam`, in the launcher and not only in the page. A
+      hand-edited `catalog.json` is untrusted input here like everywhere else.
 
 ## Saves system — parked until `2.x.y`
 
 Games launched from a cartridge still write their saves to the PC. The goal is the opposite: a
-`save/<slug>/<profile>/` tree on the cartridge itself, per profile, so one stick moves between
+`save/<game_id>/<profile>/` tree on the cartridge itself, per profile, so one stick moves between
 machines and between people without mixing anyone's progress.
 
 Nothing on Windows redirects every game at once without a kernel driver, so this is five layers,
@@ -81,7 +108,7 @@ PCGamingWiki), embedded and resolved by the installer — see [`../installer/TOD
 run a launcher whose `x` differs from its own. That is precisely what `project_version` in the
 workspace `Cargo.toml` gates. The workspace is at `0`; this waits.
 
-- [ ] 1. One shared `slug()` in `common`, so `save/<slug>` and `games/<slug>` cannot drift apart.
+- [ ] 1. One shared `gameId()` in `common`, so `save/<game_id>` and `games/<game_id>` cannot drift apart.
 - [ ] 2. Profiles — `profile.rs`, the `active_profile` key, a selector in the gallery.
 - [ ] 3. The `save` block in `catalog.json`: parse it, and validate it as untrusted input.
 - [ ] 4. Layer 1 — junctions: resolve placeholders, create and verify, adopt what is already there.
@@ -92,11 +119,11 @@ workspace `Cargo.toml` gates. The workspace is at `0`; this waits.
 - [ ] 9. The save-layer badge on every cover.
 - [ ] 10. Layer V — the `hook` crate and its injected DLL. Largest; leave it last.
 
-### 1. One shared `slug()` in `common`
+### 1. One shared `gameId()` in `common`
 
 Two of them exist and they disagree: [`../installer/src/catalog.rs`](../installer/src/catalog.rs)
 separates with `_`, [`src/log.rs`](src/log.rs) with `-`. The same game name comes out as two
-different strings. `save/<slug>/` has to line up with `games/<slug>/`, which the installer writes,
+different strings. `save/<game_id>/` has to line up with `games/<game_id>/`, which the installer writes,
 so promote the installer's into `common` and have both crates call it.
 
 Leave the log slug alone. `logs/<slug>/` is already on disk with hyphens and renaming it buys
@@ -159,7 +186,7 @@ The export half runs from point 8, so write it as something that part can call.
 ### 6. Layer 3 — unknown games
 
 Two nets. First, set `APPDATA` / `LOCALAPPDATA` / `USERPROFILE` / `HOME` on the child process to
-`save/<slug>/<profile>/home/`. [`src/launch.rs`](src/launch.rs) sets no environment at all today, so
+`save/<game_id>/<profile>/home/`. [`src/launch.rs`](src/launch.rs) sets no environment at all today, so
 this is new ground. It only works for games that read the environment rather than asking the shell,
 which is a minority — hence the second net.
 
@@ -236,7 +263,7 @@ A new cdylib crate shipped as `hook.dll` at the cartridge root, signed like ever
 verified through `trust` before it is ever injected.
 
 It inline-hooks the file and registry open calls and rewrites paths under the known save roots into
-`save/<slug>/<profile>/`. The target root arrives through an environment variable the launcher sets
+`save/<game_id>/<profile>/`. The target root arrives through an environment variable the launcher sets
 on the child. Injection happens while the game is suspended, in point 7's sequence, before resume.
 
 Active only when the launcher is elevated **and** the installer's deep-mode checkbox was ticked.

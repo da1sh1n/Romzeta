@@ -78,7 +78,7 @@ pub fn isContained(relative: &str) -> bool {
 /// once, at startup — a game whose files never shipped is a state of the
 /// cartridge, not of a launch, and the page marks those covers as unplayable
 /// instead of letting the player click into a guaranteed failure.
-/// `games/<slug>` under `base_dir` for one entry — the folder holding its
+/// `games/<game_id>` under `base_dir` for one entry — the folder holding its
 /// files. Derived from `exe` rather than stored anywhere, matching the
 /// installer's own `catalog::gameDir`, so a rename never moves it. `None` for
 /// a hand-edited or pre-`games/` catalog entry that isn't shaped this way.
@@ -88,8 +88,8 @@ pub fn gameDir(base_dir: &Path, game: &Game) -> Option<PathBuf> {
         _ => None,
     });
     (parts.next()? == "games").then_some(())?;
-    let slug = parts.next()?;
-    Some(base_dir.join("games").join(slug))
+    let game_id = parts.next()?;
+    Some(base_dir.join("games").join(game_id))
 }
 
 pub fn payload(base_dir: &Path, games: &[Game]) -> serde_json::Value {

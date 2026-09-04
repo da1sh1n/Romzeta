@@ -247,16 +247,16 @@ impl Draft {
 
 /// One game already on the cartridge, opened for changes.
 ///
-/// Its files are where they are. The slug never moves — `name` and
-/// `games/<slug>/` are linked only at add time, and nothing afterwards reads
+/// Its files are where they are. The game_id never moves — `name` and
+/// `games/<game_id>/` are linked only at add time, and nothing afterwards reads
 /// the name to find the files — so even a rename is a catalog rewrite and
 /// nothing else. See `../TODO.md`.
 pub struct Edit {
     /// The catalog row as the drive holds it now.
     pub original: Entry,
-    /// `<root>/games/<slug>`, where its files already are.
+    /// `<root>/games/<game_id>`, where its files already are.
     pub dir: PathBuf,
-    pub slug: String,
+    pub game_id: String,
     /// Whether the row is expanded. Changes outlive being collapsed, so this is
     /// only what is drawn.
     pub open: bool,
@@ -271,7 +271,7 @@ impl Edit {
     /// folder on this cartridge — the same containment check removal makes.
     pub fn start(ctx: &egui::Context, root: &Path, entry: &Entry) -> Option<Edit> {
         let dir = catalog::gameDir(root, entry)?;
-        let slug = catalog::slugOf(entry)?;
+        let game_id = catalog::gameIdOf(entry)?;
         let mut details = Details::new(ctx, &dir, Some(catalog::exeRelative(entry)?));
         details.name = entry.name.clone();
         details.steam = entry.steam;
@@ -282,7 +282,7 @@ impl Edit {
             appid_original: details.appid.clone(),
             original: entry.clone(),
             dir,
-            slug,
+            game_id,
             open: true,
             details,
         })
@@ -295,10 +295,10 @@ impl Edit {
             exe: self
                 .details
                 .exeRelative()
-                .map(|relative| catalog::exePath(&self.slug, &relative))
+                .map(|relative| catalog::exePath(&self.game_id, &relative))
                 .unwrap_or_else(|| self.original.exe.clone()),
             image: match &self.details.image {
-                Some(source) => catalog::imagePath(&self.slug, source),
+                Some(source) => catalog::imagePath(&self.game_id, source),
                 None => self.original.image.clone(),
             },
             steam: self.details.steam,
@@ -362,6 +362,15 @@ pub struct App {
     pub job: Option<Job>,
     pub outcome: Option<Result<Vec<String>, String>>,
 
+    /// The folder and the `games/<game_id>/` of every game the last write tried
+    /// to copy. What [`App::retry`] tells a game that finished from one that was
+    /// interrupted — the catalog is read back, and an id in it is done.
+    attempted: Vec<(PathBuf, String)>,
+    /// Whether the job that just finished was the cartridge write. Only that one
+    /// leaves something to pick up: a listener install has nothing to resume, and
+    /// offering to retry it from the Done screen would run a games plan instead.
+    pub retryable: bool,
+
     /// The plan held back while its drive is being woken. `Some` only for the
     /// moment the probe runs — see [`App::start`].
     pending: Option<Plan>,
@@ -394,6 +403,8 @@ impl App {
             drafts: Vec::new(),
             job: None,
             outcome: None,
+            attempted: Vec::new(),
+            retryable: false,
             pending: None,
             error: None,
             listener_installs: listener::find(),
@@ -528,10 +539,10 @@ impl App {
         // merged. Renaming produces two entries the user can't tell apart;
         // overwriting destroys an install that may be many gigabytes and may be
         // the only copy. Refusing costs one click — remove the old one first.
-        let slug = catalog::slug(&detect::defaultName(&folder));
-        if cartridge::takenSlugs(&self.keptEntries()).contains(&slug) {
+        let game_id = catalog::gameId(&detect::defaultName(&folder));
+        if cartridge::takenGameIds(&self.keptEntries()).contains(&game_id) {
             self.error = Some(format!(
-                "This cartridge already has a game in games/{slug}. \
+                "This cartridge already has a game in games/{game_id}. \
                  Remove it below first, or rename the folder you are adding."
             ));
             return;
@@ -614,12 +625,12 @@ impl App {
         volume::validateLabel(name, &volume.fs)?;
 
         let keep = self.keptEntries();
-        let mut taken: HashSet<String> = cartridge::takenSlugs(&keep);
+        let mut taken: HashSet<String> = cartridge::takenGameIds(&keep);
         let add = self
             .drafts
             .iter()
             .map(|draft| PlannedGame {
-                slug: catalog::uniqueSlug(&draft.details.name, &mut taken),
+                game_id: catalog::uniqueGameId(&draft.details.name, &mut taken),
                 source: draft.source.clone(),
                 name: draft.details.name.trim().to_string(),
                 exeRelative: draft
@@ -684,7 +695,7 @@ impl App {
                     changes.push("new cover".into());
                     (
                         source.clone(),
-                        root.join(catalog::imagePath(&edit.slug, source)),
+                        root.join(catalog::imagePath(&edit.game_id, source)),
                     )
                 });
                 let stale_cover = cover.as_ref().and_then(|(_, destination)| {
@@ -704,7 +715,7 @@ impl App {
 
                 EditedGame {
                     name: entry.name,
-                    slug: edit.slug.clone(),
+                    game_id: edit.game_id.clone(),
                     changes,
                     cover,
                     stale_cover,
@@ -741,6 +752,12 @@ impl App {
     }
 
     fn startWrite(&mut self, ctx: &egui::Context, plan: Plan) {
+        self.retryable = true;
+        self.attempted = plan
+            .add
+            .iter()
+            .map(|game| (game.source.clone(), game.game_id.clone()))
+            .collect();
         let games = plan.add.len();
         let removed = plan.remove.len();
         let changed = plan.edit.len();
@@ -780,6 +797,65 @@ impl App {
         self.screen = Screen::Working;
     }
 
+    /// Rebuilds the plan against the drive as it now stands, after a write that
+    /// failed or was cancelled. The way back from Done that isn't Finish.
+    ///
+    /// The games that finished are in the catalog and leave the list. The one
+    /// that was interrupted stays, and the ledger inside its folder is what makes
+    /// the next attempt resume it rather than copy it again — see
+    /// [`crate::progress`].
+    pub fn retry(&mut self) {
+        self.error = None;
+        // `pollJob` refreshed the drive list on the way to Done, so this is the
+        // drive as it is now — gone if it was unplugged, which is a plausible
+        // reason for the failure being retried.
+        let Some(root) = self.volume().map(|v| v.root.clone()) else {
+            self.error =
+                Some("That drive is no longer connected. Plug it back in and start again.".into());
+            return;
+        };
+        // Read, not assumed: the write may have got as far as every game, some of
+        // them, or none.
+        let entries = match catalog::read(&root) {
+            Ok(entries) => entries,
+            Err(e) => {
+                self.error = Some(format!("{e}\n\nFix or delete that file and try again."));
+                return;
+            }
+        };
+
+        // A draft whose folder is named in the catalog was copied whole. Matched
+        // on the id this run gave it rather than on its name: two games are
+        // allowed to share a name, and an id may have been suffixed to avoid a
+        // collision.
+        let on_cartridge = cartridge::takenGameIds(&entries);
+        let attempted = std::mem::take(&mut self.attempted);
+        self.drafts.retain(|draft| {
+            !attempted
+                .iter()
+                .any(|(source, id)| *source == draft.source && on_cartridge.contains(id))
+        });
+
+        // Games on the drive have to be visible, and in create mode the games
+        // screen doesn't draw them. A drive with a catalog and games on it is
+        // being edited from here on, whichever way this run started.
+        if !entries.is_empty() {
+            self.mode = Mode::Edit;
+        }
+        self.remove = vec![false; entries.len()];
+        // Dropped rather than replayed: the edits this run made are in the
+        // catalog just read, so keeping them open would offer to make them again.
+        self.edits = entries.iter().map(|_| None).collect();
+        self.existing = entries;
+        self.outcome = None;
+        self.screen = match self.plan() {
+            Ok(plan) if !plan.isEmpty() => Screen::Review,
+            // Nothing left to do, or something about the drive now stands in the
+            // way. Both are the games screen's to explain.
+            _ => Screen::Games,
+        };
+    }
+
     pub fn installListener(&mut self, ctx: &egui::Context) {
         let start_now = self.listener_start_now;
         let suppress_autoplay = self.suppress_autoplay;
@@ -805,12 +881,15 @@ impl App {
             + Send
             + 'static,
     {
+        self.retryable = false;
         self.job = Some(
             Job::spawn(ctx, title, move |_cancel, report| {
                 report(cartridge::Progress {
                     done: 0,
+                    moved: 0,
                     total: 1,
                     label: "Working…".into(),
+                    game: None,
                 });
                 task(report)
             })

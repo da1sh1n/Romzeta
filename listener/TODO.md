@@ -30,7 +30,7 @@ Placeholder at [`src/trigger/linux.rs`](src/trigger/linux.rs); the crate compile
 
 ## Saves system — parked until `2.x.y`
 
-The cartridge is growing a `save/<slug>/<profile>/` tree of its own, and some of the layers that
+The cartridge is growing a `save/<game_id>/<profile>/` tree of its own, and some of the layers that
 fill it can only finish once the game has exited — registry keys to export, a folder to notice and
 adopt. Something has to be alive to see that happen, and this is already the process that is: it
 sits on a message pump from login to logout.
@@ -57,7 +57,7 @@ a launcher whose `x` differs from its own. That is what `project_version` in the
 
 A handler on the hidden window already pumping messages in
 [`src/trigger/windows.rs`](src/trigger/windows.rs). The payload carries a protocol version, the job
-handle value, the launcher's PID, the cartridge root, the slug, the profile, and the mode.
+handle value, the launcher's PID, the cartridge root, the game id, the profile, and the mode.
 
 Check the version first and refuse cleanly if it is one we do not speak. The launcher falls back to
 waiting on its own, so a refusal has to be immediate and unambiguous — never a silence it has to

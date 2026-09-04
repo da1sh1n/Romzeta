@@ -4,7 +4,7 @@
 // v3.0 or later. Romzeta comes with ABSOLUTELY NO WARRANTY. See the LICENSE file
 // or <https://www.gnu.org/licenses/> for details.
 
-//! Writes and reads `catalog.json`, and derives the slugs and paths its entries
+//! Writes and reads `catalog.json`, and derives the game ids and paths its entries
 //! hold. Paths are relative to the cartridge root with `/` as the separator.
 
 // ########## CATALOG.JSON ##########
@@ -62,23 +62,23 @@ pub fn write(root: &Path, entries: &[Entry]) -> std::io::Result<()> {
     fs::write(root.join(CATALOG_FILE), json + "\n")
 }
 
-/// `games/<slug>/<exe>` for the catalog's `exe` field.
-pub fn exePath(slug: &str, exeRelative: &Path) -> String {
-    format!("{GAMES_DIR}/{slug}/{}", toRelativeString(exeRelative))
+/// `games/<game_id>/<exe>` for the catalog's `exe` field.
+pub fn exePath(game_id: &str, exeRelative: &Path) -> String {
+    format!("{GAMES_DIR}/{game_id}/{}", toRelativeString(exeRelative))
 }
 
-/// `images/<slug>.<ext>` for the catalog's `image` field.
+/// `images/<game_id>.<ext>` for the catalog's `image` field.
 ///
 /// The extension is kept from the file the user picked rather than forced to
 /// `.png`: the launcher hands the path to the webview, which goes by content and
 /// not by name, and renaming a `.jpg` to `.png` only makes the cartridge harder
 /// to understand later.
-pub fn imagePath(slug: &str, source: &Path) -> String {
+pub fn imagePath(game_id: &str, source: &Path) -> String {
     let ext = source
         .extension()
         .map(|e| e.to_string_lossy().to_ascii_lowercase())
         .unwrap_or_else(|| "png".into());
-    format!("{IMAGES_DIR}/{slug}.{ext}")
+    format!("{IMAGES_DIR}/{game_id}.{ext}")
 }
 
 /// A path relative to something, as the catalog spells it: `/` separators, no
@@ -94,33 +94,37 @@ pub fn toRelativeString(path: &Path) -> String {
 }
 
 /// A folder- and URL-safe name derived from the game's, used for both
-/// `games/<slug>/` and `images/<slug>.png`.
+/// `games/<game_id>/` and `images/<game_id>.png`.
 ///
 /// The alternative — keeping the source folder's name — puts whatever the user's
 /// disk happened to hold (spaces, `™`, a trailing dot) into a path that has to
 /// survive a JSON file, a `file://`-ish webview fetch and a FAT32 volume. This
 /// is the one place worth normalising.
-pub fn slug(name: &str) -> String {
-    let mut slug = String::new();
+pub fn gameId(name: &str) -> String {
+    let mut game_id = String::new();
     for c in name.chars() {
         if c.is_ascii_alphanumeric() {
-            slug.push(c.to_ascii_lowercase());
-        } else if !slug.ends_with('_') {
-            slug.push('_');
+            game_id.push(c.to_ascii_lowercase());
+        } else if !game_id.ends_with('_') {
+            game_id.push('_');
         }
     }
-    let slug = slug.trim_matches('_').to_string();
-    if slug.is_empty() { "game".into() } else { slug }
+    let game_id = game_id.trim_matches('_').to_string();
+    if game_id.is_empty() {
+        "game".into()
+    } else {
+        game_id
+    }
 }
 
-/// `slug`, with a numeric suffix if that name is already taken on the cartridge.
+/// `game_id`, with a numeric suffix if that name is already taken on the cartridge.
 ///
 /// Only ever reached for two *differently named* games that squash to the same
-/// slug (`Game: II` and `Game II`). Two adds of the same folder are refused up
+/// game_id (`Game: II` and `Game II`). Two adds of the same folder are refused up
 /// in the games screen, where the user can still do something about it — see
 /// `../structure.md`, "Adding the same game twice".
-pub fn uniqueSlug(name: &str, taken: &mut std::collections::HashSet<String>) -> String {
-    let base = slug(name);
+pub fn uniqueGameId(name: &str, taken: &mut std::collections::HashSet<String>) -> String {
+    let base = gameId(name);
     let mut candidate = base.clone();
     let mut n = 2;
     while !taken.insert(candidate.clone()) {
@@ -144,19 +148,19 @@ pub fn gameDir(root: &Path, entry: &Entry) -> Option<PathBuf> {
             _ => return None,
         }
     }
-    // games/<slug>/… — anything shallower names no folder of its own.
+    // games/<game_id>/… — anything shallower names no folder of its own.
     if parts.len() < 3 || parts[0] != GAMES_DIR {
         return None;
     }
     Some(root.join(&parts[0]).join(&parts[1]))
 }
 
-/// The `<slug>` an entry's files live under, from the `exe` path that names it.
+/// The `<game_id>` an entry's files live under, from the `exe` path that names it.
 ///
-/// Derived rather than re-slugged from the name, because the two part company
+/// Derived rather than rebuilt from the name, because the two part company
 /// the moment a game is renamed: the folder is fixed at add time and nothing
 /// afterwards reads the name to find it.
-pub fn slugOf(entry: &Entry) -> Option<String> {
+pub fn gameIdOf(entry: &Entry) -> Option<String> {
     let mut parts = Path::new(&entry.exe).components().filter_map(|c| match c {
         Component::Normal(part) => Some(part.to_string_lossy().to_string()),
         _ => None,
@@ -165,13 +169,13 @@ pub fn slugOf(entry: &Entry) -> Option<String> {
 }
 
 /// An entry's executable, relative to its own folder — `bin/game.exe` out of
-/// `games/<slug>/bin/game.exe`. The form the picker and the scan both speak.
+/// `games/<game_id>/bin/game.exe`. The form the picker and the scan both speak.
 pub fn exeRelative(entry: &Entry) -> Option<PathBuf> {
     let mut parts = Path::new(&entry.exe).components().filter_map(|c| match c {
         Component::Normal(part) => Some(part.to_os_string()),
         _ => None,
     });
-    // Past `games` and past `<slug>`; whatever is left is the path inside.
+    // Past `games` and past `<game_id>`; whatever is left is the path inside.
     (parts.next()? == GAMES_DIR).then_some(())?;
     parts.next()?;
     let relative: PathBuf = parts.collect();

@@ -238,7 +238,7 @@ pub fn defaultName(folder: &Path) -> String {
 
 /// Names already used on the cartridge, for the duplicate check the games screen
 /// runs before accepting a folder.
-pub fn takenSlugs(entries: &[crate::catalog::Entry]) -> HashSet<String> {
+pub fn takenGameIds(entries: &[crate::catalog::Entry]) -> HashSet<String> {
     entries
         .iter()
         .filter_map(|e| {

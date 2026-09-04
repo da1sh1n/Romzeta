@@ -4,10 +4,10 @@
 // v3.0 or later. Romzeta comes with ABSOLUTELY NO WARRANTY. See the LICENSE file
 // or <https://www.gnu.org/licenses/> for details.
 
-//! Writes a plan onto a volume: removals first, then game folders, covers,
-//! `catalog.json`, `config.toml`, `launcher.exe`, `keeper.exe`, and the
-//! drive's label last. Unwinds what it created if a step fails or the user
-//! cancels.
+//! Writes a plan onto a volume: removals first, then the edits, then one game
+//! folder and cover at a time, `config.toml`, `launcher.exe`, `keeper.exe`, and
+//! the drive's label last. `catalog.json` is rewritten after each game, so a run
+//! that stops early leaves a cartridge that is smaller than intended and correct.
 //!
 //! ```text
 //! <volume>/
@@ -27,9 +27,12 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 
 use crate::catalog::{self, Entry};
-use crate::constants::{CONFIG_FILE, FREE_SPACE_SLACK, KEEPER_NAME, LAUNCHER_NAME};
+use crate::constants::{
+    CONFIG_FILE, FREE_SPACE_SLACK, KEEPER_NAME, LAUNCHER_NAME, UPLOAD_PROGRESS_FILE,
+};
 use crate::copy;
 use crate::payload;
+use crate::progress;
 use crate::steam;
 
 /// A game being added, with everything already resolved: which folder, which exe
@@ -38,7 +41,7 @@ use crate::steam;
 pub struct PlannedGame {
     pub source: PathBuf,
     pub name: String,
-    pub slug: String,
+    pub game_id: String,
     /// The chosen executable, relative to `source`.
     pub exeRelative: PathBuf,
     pub image: PathBuf,
@@ -55,24 +58,24 @@ impl PlannedGame {
     fn entry(&self) -> Entry {
         Entry {
             name: self.name.clone(),
-            exe: catalog::exePath(&self.slug, &self.exeRelative),
-            image: catalog::imagePath(&self.slug, &self.image),
+            exe: catalog::exePath(&self.game_id, &self.exeRelative),
+            image: catalog::imagePath(&self.game_id, &self.image),
             steam: self.steam,
         }
     }
 }
 
 /// A game already on the cartridge that this run changes, with every path
-/// resolved. Its folder is not touched — the slug never moves, so even a
+/// resolved. Its folder is not touched — the game_id never moves, so even a
 /// rename is a catalog rewrite and nothing else.
 ///
 /// One of these with no cover and no app id is a rename, and still belongs in
 /// the plan: it is what says the catalog has to be written.
 pub struct EditedGame {
     pub name: String,
-    /// Which `games/<slug>/` this is. The identity that survives a rename, and
+    /// Which `games/<game_id>/` this is. The identity that survives a rename, and
     /// what the Review screen tells changed games from untouched ones by.
-    pub slug: String,
+    pub game_id: String,
     /// What this changes, in the user's words, for the Review screen.
     pub changes: Vec<String>,
     /// A replacement cover: where it comes from, and where it lands.
@@ -140,17 +143,40 @@ impl Plan {
 /// How far along `apply` is, for the progress bar.
 pub struct Progress {
     pub done: u64,
+    /// Of `done`, the bytes this run actually wrote. A resumed transfer counts a
+    /// skipped file in `done` — the bar has to fill either way — and not here,
+    /// which is what keeps the estimated time left honest about the drive's real
+    /// speed. See `crate::work::Job::estimateEta`.
+    pub moved: u64,
     pub total: u64,
     /// What is happening right now, in the user's words.
     pub label: String,
+    /// `None` for stages with no per-game work: removals, the catalog write,
+    /// the payload write, the drive rename, the wake probes.
+    pub game: Option<GameProgress>,
+}
+
+/// How far along the current game's own copy is, alongside the run-wide
+/// `Progress` it rides inside.
+pub struct GameProgress {
+    pub name: String,
+    pub done: u64,
+    pub total: u64,
+    /// The file being copied, relative to the game's folder.
+    pub file: String,
 }
 
 /// Applies `plan` to its volume, reporting progress and honouring a cancel.
 ///
-/// The order is the safety property: removals, then games, then covers, then
-/// `catalog.json`, then `launcher.exe`, then the drive's name. Every stage
-/// leaves the cartridge either as it was or older than intended, never
-/// describing games it does not have.
+/// The order is the safety property: removals, edits, `catalog.json`, then each
+/// game — its files, its cover, and `catalog.json` again, now naming it — then
+/// `launcher.exe` and the drive's name. Every stage leaves a catalog that
+/// describes files the cartridge actually has, so an interrupted run is a
+/// smaller cartridge rather than a broken one.
+///
+/// Nothing is rolled back. A game cut short keeps its folder and the ledger
+/// beside it ([`crate::progress`]), which is what lets the next run carry on
+/// from the file it stopped at instead of copying the game again.
 ///
 /// `Ok(Some(warning))` is the one thing that can go wrong without the cartridge
 /// being wrong: everything landed and only the rename failed.
@@ -165,6 +191,7 @@ pub fn apply(
     let root = &plan.root;
     let total = plan.bytesToCopy().max(1);
     let mut done = 0u64;
+    let mut moved = 0u64;
 
     for dir in [crate::constants::GAMES_DIR, crate::constants::IMAGES_DIR] {
         fs::create_dir_all(root.join(dir))
@@ -176,97 +203,49 @@ pub fn apply(
     for entry in &plan.remove {
         report(Progress {
             done,
+            moved,
             total,
             label: format!("Removing {}", entry.name),
+            game: None,
         });
         removeEntry(root, entry)?;
     }
 
-    // Everything this run created, newest last. Only these are undone on
-    // failure — content that was already on the cartridge is never touched.
-    let mut created: Vec<PathBuf> = Vec::new();
-
-    for game in &plan.add {
-        let destination = root.join(crate::constants::GAMES_DIR).join(&game.slug);
-        created.push(destination.clone());
-
-        let result = copy::directory(&game.source, &destination, cancel, &mut |file, bytes| {
-            done += bytes;
-            report(Progress {
-                done,
-                total,
-                label: format!(
-                    "Copying {} — {}",
-                    game.name,
-                    file.file_name().unwrap_or_default().to_string_lossy()
-                ),
-            });
-        });
-        if let Err(e) = result {
-            return Err(unwind(&created, e.message()));
-        }
-
-        // The one file this program adds to a game folder rather than copying
-        // into it. Bare digits: no newline and no BOM, which is what
-        // steam_api.dll's reader and every wrapper around it agree on.
-        //
-        // Not pushed onto `created` — `destination` already is, and unwind takes
-        // the whole folder with it.
-        if let Some(appid) = game.appid {
-            let file = steam::appidFileIn(&destination, &game.exeRelative);
-            if let Err(e) = copy::bytes(&file, appid.to_string().as_bytes()) {
-                return Err(unwind(&created, e.message()));
-            }
-        }
-
-        let cover = root.join(catalog::imagePath(&game.slug, &game.image));
-        created.push(cover.clone());
-        if let Err(e) = copy::single(&game.image, &cover, cancel) {
-            return Err(unwind(&created, e.message()));
-        }
-    }
-
-    // Edits move at most one cover each and never touch a game folder, so they
-    // sit after the copying and before the catalog that will name their result.
+    // Edits move at most one cover each and never touch a game folder. They come
+    // before the copying because the catalog is now written once per game copied,
+    // and the first of those writes would otherwise name a cover that is still to
+    // arrive.
     for game in &plan.edit {
         report(Progress {
             done,
+            moved,
             total,
             label: format!("Updating {}", game.name),
+            game: None,
         });
         if let Some((source, destination)) = &game.cover {
-            // A cover landing somewhere the catalog does not name yet is this
-            // run's to undo. One replacing a file in place is not undoable, and
-            // is cover art — the trade is worth naming, not worth avoiding.
-            if !destination.exists() {
-                created.push(destination.clone());
-            }
-            if let Err(e) = copy::single(source, destination, cancel) {
-                return Err(unwind(&created, e.message()));
-            }
+            copy::single(source, destination, cancel).map_err(|e| e.message())?;
         }
-        // Written into a folder that is already on the drive, so like the cover
-        // above this one cannot be rolled back. Four bytes of a file the game's
-        // own DRM reads.
-        if let Some((file, appid)) = &game.appid
-            && let Err(e) = copy::bytes(file, appid.to_string().as_bytes())
-        {
-            return Err(unwind(&created, e.message()));
+        // Four bytes of a file the game's own DRM reads, written into a folder
+        // that is already on the drive.
+        if let Some((file, appid)) = &game.appid {
+            copy::bytes(file, appid.to_string().as_bytes()).map_err(|e| e.message())?;
         }
     }
 
     report(Progress {
-        done: total,
+        done,
+        moved,
         total,
         label: "Writing the cartridge".into(),
+        game: None,
     });
 
-    // catalog.json after the files it names: until this lands the cartridge
-    // still describes its previous contents, so a cancel leaves one that is
-    // older than intended rather than one listing games it does not have.
-    if let Err(e) = catalog::write(root, &plan.entries()) {
-        return Err(unwind(&created, format!("catalog.json: {e}")));
-    }
+    // The catalog as the cartridge now stands: the removals gone, the edits
+    // applied, and not one of the new games in it yet. Every game copied below
+    // appends itself to this list and writes it again.
+    let mut written = plan.keep.clone();
+    writeCatalog(root, &written)?;
 
     // Only now, with the catalog naming the new file: a cover deleted before
     // this point is one an entry still points at. Failures are swallowed for
@@ -279,14 +258,72 @@ pub fn apply(
         let _ = fs::remove_file(stale);
     }
 
+    for game in &plan.add {
+        let destination = root.join(crate::constants::GAMES_DIR).join(&game.game_id);
+        let game_total = game.bytes.max(1);
+        let mut game_done = 0u64;
+
+        // The folder and its ledger before any bytes move, so an interrupted
+        // copy has somewhere to record what it finished.
+        progress::Progress::prepare(&destination, UPLOAD_PROGRESS_FILE, &game.source)?;
+        let mut ledger = progress::Progress::open(&destination, UPLOAD_PROGRESS_FILE)?;
+
+        copy::directory(
+            &game.source,
+            &destination,
+            cancel,
+            &mut ledger,
+            &mut |file, bytes, how| {
+                done += bytes;
+                game_done += bytes;
+                if how == copy::Moved::Written {
+                    moved += bytes;
+                }
+                report(Progress {
+                    done,
+                    moved,
+                    total,
+                    label: format!("Copying {}", game.name),
+                    game: Some(GameProgress {
+                        name: game.name.clone(),
+                        done: game_done,
+                        total: game_total,
+                        file: file
+                            .strip_prefix(&game.source)
+                            .unwrap_or(file)
+                            .display()
+                            .to_string(),
+                    }),
+                });
+            },
+        )
+        .map_err(|e| e.message())?;
+
+        // The one file this program adds to a game folder rather than copying
+        // into it. Bare digits: no newline and no BOM, which is what
+        // steam_api.dll's reader and every wrapper around it agree on.
+        if let Some(appid) = game.appid {
+            let file = steam::appidFileIn(&destination, &game.exeRelative);
+            copy::bytes(&file, appid.to_string().as_bytes()).map_err(|e| e.message())?;
+        }
+
+        let cover = root.join(catalog::imagePath(&game.game_id, &game.image));
+        copy::single(&game.image, &cover, cancel).map_err(|e| e.message())?;
+
+        // The game is whole, so the catalog may name it. One write per game
+        // rather than one at the end: a run that stops after this point leaves a
+        // cartridge the launcher can read, and a run that stops before it leaves
+        // a folder no entry names — which is what the next run resumes.
+        written.push(game.entry());
+        writeCatalog(root, &written)?;
+    }
+
     // config.toml is look and feel, and it belongs to whoever owns the
     // cartridge: seeded when absent, never overwritten. The same rule the
     // launcher applies to it on a real cartridge (../../launcher/src/content.rs).
     let config = root.join(CONFIG_FILE);
-    if !config.exists()
-        && let Err(e) = copy::bytes(&config, crate::constants::LAUNCHER_CONFIG)
-    {
-        return Err(unwind(&created, e.message()));
+    if !config.exists() {
+        copy::bytes(&config, crate::constants::LAUNCHER_CONFIG).map_err(|e| e.message())?;
     }
 
     // The launcher *is* refreshed, unlike the config: it is program, not
@@ -294,55 +331,36 @@ pub fn apply(
     // up a newer one. Refreshing it also re-establishes identity — the signature
     // rides inside these bytes — so an old cartridge edited by a new installer
     // comes away trusted by whatever listener that installer ships with.
-    let launcher = match payload::launcher() {
-        Ok(bytes) => bytes,
-        Err(problem) => return Err(unwind(&created, problem)),
-    };
-    if let Err(e) = copy::bytes(&root.join(LAUNCHER_NAME), &launcher) {
-        return Err(unwind(&created, e.message()));
-    }
+    let launcher = payload::launcher()?;
+    copy::bytes(&root.join(LAUNCHER_NAME), &launcher).map_err(|e| e.message())?;
 
     // The keeper travels with the launcher: refreshed on the same schedule, so
     // a cartridge edited by a new installer always has the two in step.
-    let keeper = match payload::keeper() {
-        Ok(bytes) => bytes,
-        Err(problem) => return Err(unwind(&created, problem)),
-    };
-    if let Err(e) = copy::bytes(&root.join(KEEPER_NAME), &keeper) {
-        return Err(unwind(&created, e.message()));
-    }
+    let keeper = payload::keeper()?;
+    copy::bytes(&root.join(KEEPER_NAME), &keeper).map_err(|e| e.message())?;
 
-    // The name comes after even the launcher, so a cancelled or failed run
-    // never reaches it — which is what makes "the cartridge is as it was"
-    // literally true of a cancel, and why the rename needs no unwind entry.
+    // The name comes after even the launcher, so a cancelled or failed run never
+    // reaches it: the drive keeps the name it had, and the retry that resumes the
+    // copy applies the new one when it gets this far.
     let Some(label) = &plan.label else {
         return Ok(None);
     };
     report(Progress {
         done: total,
+        moved,
         total,
         label: "Naming the cartridge".into(),
+        game: None,
     });
     Ok(crate::volume::setLabel(root, label)
         .err()
         .map(|e| format!("The drive could not be renamed: {e}. Everything else was written.")))
 }
 
-/// Deletes what this run created and returns the message to show.
-///
-/// Half a game folder is worse than none: the launcher would list a game whose
-/// files are incomplete, and the user would have no way to tell which. Failures
-/// during the cleanup are swallowed — the original problem is the one worth
-/// reporting, and a second error about it would only bury it.
-fn unwind(created: &[PathBuf], reason: String) -> String {
-    for path in created.iter().rev() {
-        if path.is_dir() {
-            let _ = fs::remove_dir_all(path);
-        } else {
-            let _ = fs::remove_file(path);
-        }
-    }
-    reason
+/// Writes `catalog.json`, naming the file in the error: this happens several
+/// times in one run and "catalog.json" is what tells the user which step it was.
+fn writeCatalog(root: &Path, entries: &[Entry]) -> Result<(), String> {
+    catalog::write(root, entries).map_err(|e| format!("catalog.json: {e}"))
 }
 
 /// Deletes one catalog entry's files. Paths that don't resolve to somewhere
@@ -363,8 +381,8 @@ fn removeEntry(root: &Path, entry: &Entry) -> Result<(), String> {
     Ok(())
 }
 
-/// Slugs already in use on the cartridge, so a new game can't be given a
+/// Game ids already in use on the cartridge, so a new game can't be given a
 /// folder name that would land on top of an existing one.
-pub fn takenSlugs(entries: &[Entry]) -> HashSet<String> {
-    crate::detect::takenSlugs(entries)
+pub fn takenGameIds(entries: &[Entry]) -> HashSet<String> {
+    crate::detect::takenGameIds(entries)
 }

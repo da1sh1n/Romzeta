@@ -59,6 +59,26 @@ pub const IMAGES_DIR: &str = "assets/images";
 /// the disk, small enough that cancel is felt immediately even on slow USB.
 pub const CHUNK_BYTES: usize = 1024 * 1024;
 
+// ========== The Worker Thread (work.rs) ==========
+
+/// How long a job must have been writing before the ETA is shown. Long
+/// enough that the first couple of chunks — which can land straight from the
+/// OS cache — are not mistaken for the drive's real speed.
+pub const ETA_WARMUP: Duration = Duration::from_secs(3);
+
+/// How much of the run's own workload must be written before the ETA is shown,
+/// on top of `ETA_WARMUP`. A rate measured from the first few files is dominated
+/// by whichever one they happened to be, not by the copy as a whole. Measured
+/// against what this run has to write rather than the plan's total, so a resume
+/// of the last of a large game still gets an estimate.
+pub const ETA_MIN_FRACTION: f64 = 0.02;
+
+/// Weight given to each new raw estimate in the running average. Low enough
+/// that one slow chunk on a USB drive doesn't swing the number frame to
+/// frame, high enough to still track a real change in speed within a few
+/// seconds.
+pub const ETA_SMOOTHING: f64 = 0.2;
+
 // ========== Finding The Game's Exe (detect.rs) ==========
 
 /// How much better the top score must be before it is treated as a clear
@@ -179,6 +199,24 @@ pub const NONE_SENTINEL: &str = "<none>";
 #[cfg(windows)]
 pub const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 
+// ========== Resuming A Transfer (progress.rs) ==========
+
+/// The ledger of files a copy has finished, inside the game folder it belongs
+/// to so several interrupted games on one cartridge stay apart.
+pub const UPLOAD_PROGRESS_FILE: &str = "upload_progress.txt";
+
+/// The same, for the pass that reads the copy back. Separate because a transfer
+/// can be finished and unverified, and both halves have to resume.
+///
+/// **Nothing writes this yet** — no pass reads a copy back. The name is fixed
+/// here so the ledger code stays one implementation when one arrives.
+pub const CHECK_PROGRESS_FILE: &str = "check_progress.txt";
+
+/// Ends the ledger's header. Five of them because no path is ever this line:
+/// Windows forbids `:` outside a drive letter, so a filename cannot collide
+/// with it however the folder is named.
+pub const LEDGER_SEPARATOR: &str = ":::::";
+
 // ========== Which Drives Can Be Unplugged (volume.rs) ==========
 
 /// The buses that mean "the user can unplug this".
@@ -223,6 +261,19 @@ pub const GOOD: egui::Color32 = egui::Color32::from_rgb(0x5c, 0xb8, 0x5c);
 /// Where to go to find an app id by hand. The site indexes every app on Steam,
 /// including the ones the store no longer lists.
 pub const STEAMDB_URL: &str = "https://steamdb.info";
+
+/// Width the working screen's bars are capped at, so a copy on an ultrawide
+/// monitor doesn't turn into a banner.
+pub const PROGRESS_BAR_WIDTH: f32 = 640.0;
+
+/// Horizontal room reserved on the right of both working-screen bars, so the
+/// ETA and the game name line up in one column and neither bar shifts width
+/// depending on whether that column has text in it yet.
+pub const BAR_LABEL_WIDTH: f32 = 160.0;
+
+/// Where a copied file's path is cut, keeping the filename and dropping the
+/// leading directories — these paths run long and must stay on one line.
+pub const TRUNCATED_PATH_CHARS: usize = 48;
 
 // ========== The Embedded Payload (payload.rs) ==========
 

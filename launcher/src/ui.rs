@@ -51,7 +51,7 @@ pub enum UserEvent {
         pid: Option<u32>,
         /// Where keeper should tick this game's playtime counter. `None`
         /// when the launch failed, or the catalog entry isn't shaped like
-        /// `games/<slug>/…` for `catalog::gameDir` to resolve.
+        /// `games/<game_id>/…` for `catalog::gameDir` to resolve.
         playtime: Option<PathBuf>,
     },
 }

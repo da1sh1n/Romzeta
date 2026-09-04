@@ -16,7 +16,7 @@ mod common;
 use std::path::{Path, PathBuf};
 
 use common::{checks, runTest};
-use installer::catalog::{Entry, exeRelative, gameDir, imageFile, imagePath, slug, slugOf};
+use installer::catalog::{Entry, exeRelative, gameDir, gameId, gameIdOf, imageFile, imagePath};
 
 /// An entry with everything filled in, for tests that vary one field.
 fn anEntry() -> Entry {
@@ -117,7 +117,7 @@ fn an_entry_says_which_folder_and_exe_are_its_own() {
             image: "assets/images/portal_2.png".into(),
             steam: true,
         };
-        // The slug is read off the path, never re-derived from the name — the
+        // The game_id is read off the path, never re-derived from the name — the
         // two part company the moment a game is renamed, and the folder is what
         // the files are actually in.
         let renamed = Entry {
@@ -127,18 +127,18 @@ fn an_entry_says_which_folder_and_exe_are_its_own() {
 
         let mut proved = checks();
         proved.expect(
-            slugOf(&nested).as_deref() == Some("portal_2"),
-            "the slug is the folder",
+            gameIdOf(&nested).as_deref() == Some("portal_2"),
+            "the game_id is the folder",
         );
         proved.expect(
             exeRelative(&nested) == Some(PathBuf::from("bin/portal2.exe")),
             "the exe is named relative to that folder",
         );
         proved.expect(
-            slugOf(&renamed).as_deref() == Some("portal_2"),
+            gameIdOf(&renamed).as_deref() == Some("portal_2"),
             "renaming the game does not move its folder",
         );
-        // Anything not under games/<slug>/<file> names no folder of its own,
+        // Anything not under games/<game_id>/<file> names no folder of its own,
         // which is the same refusal `gameDir` makes.
         for exe in ["games/loose.exe", "elsewhere/x/y.exe", "games/portal_2"] {
             let odd = Entry {
@@ -155,7 +155,7 @@ fn an_entry_says_which_folder_and_exe_are_its_own() {
 }
 
 #[test]
-fn slugs_are_safe_on_any_filesystem() {
+fn game_ids_are_safe_on_any_filesystem() {
     runTest(|| {
         // A game's name becomes a folder name, so this is the point where a name
         // someone typed turns into a path.
@@ -168,7 +168,7 @@ fn slugs_are_safe_on_any_filesystem() {
             ("", "game"),
         ] {
             proved.expect(
-                slug(name) == expected,
+                gameId(name) == expected,
                 &format!("{name:?} becomes {expected}"),
             );
         }

@@ -26,8 +26,10 @@ pub fn probe(root: &Path, report: &mut dyn FnMut(Progress)) -> Result<(), String
     for round in 1..=PROBES {
         report(Progress {
             done: round - 1,
+            moved: 0,
             total: PROBES,
             label: format!("Waking the cartridge — {round} of {PROBES}"),
+            game: None,
         });
         answer(root).map_err(|reason| {
             format!(
@@ -42,8 +44,10 @@ pub fn probe(root: &Path, report: &mut dyn FnMut(Progress)) -> Result<(), String
     }
     report(Progress {
         done: PROBES,
+        moved: 0,
         total: PROBES,
         label: "The cartridge is awake".into(),
+        game: None,
     });
     Ok(())
 }

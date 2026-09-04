@@ -29,7 +29,7 @@ fn onCartridge() -> Edit {
     };
     Edit {
         dir: PathBuf::from(r"E:\games\portal_2"),
-        slug: "portal_2".into(),
+        game_id: "portal_2".into(),
         open: true,
         appid_original: "620".into(),
         details: Details {
@@ -77,7 +77,7 @@ fn an_untouched_row_changes_nothing() {
 #[test]
 fn a_rename_leaves_every_path_where_it_was() {
     runTest(|| {
-        // The whole reason renaming is cheap. Re-slugging the new name would
+        // The whole reason renaming is cheap. Rebuilding the id from the new name would
         // mean moving every file in a folder that can be tens of gigabytes, for
         // a path nobody ever sees.
         let mut edit = onCartridge();

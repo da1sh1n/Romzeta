@@ -15,9 +15,12 @@ mod listener;
 
 use crate::app::{App, Mode, Screen};
 use crate::catalog::{self, Entry};
-use crate::constants::{BAD, GOOD, WARN};
+use crate::constants::{
+    BAD, BAR_LABEL_WIDTH, GOOD, PROGRESS_BAR_WIDTH, TRUNCATED_PATH_CHARS, WARN,
+};
 use crate::payload;
 use crate::volume::humanBytes;
+use crate::work;
 
 /// Look and feel, applied once before the first frame.
 ///
@@ -193,6 +196,15 @@ fn footer(app: &mut App, ctx: &egui::Context, ui: &mut egui::Ui) {
                     if ui.button("Finish").clicked() {
                         app.reset();
                     }
+                    // Left of Finish, which stays where it always is. Only after a
+                    // write: it rebuilds the games plan, which is not what a
+                    // failed listener install wants.
+                    if app.retryable
+                        && matches!(app.outcome, Some(Err(_)))
+                        && ui.button("Try again").clicked()
+                    {
+                        app.retry();
+                    }
                 }
                 Screen::Home | Screen::Listener => {}
             },
@@ -339,7 +351,7 @@ fn review(app: &mut App, ui: &mut egui::Ui) {
                 "  + {} — {} → games/{}/",
                 game.name,
                 humanBytes(game.bytes),
-                game.slug
+                game.game_id
             ));
         }
         ui.add_space(10.0);
@@ -355,15 +367,15 @@ fn review(app: &mut App, ui: &mut egui::Ui) {
     }
 
     // Everything staying, minus the ones the section above already accounted
-    // for — a game cannot be both changed and untouched. Matched on the slug,
+    // for — a game cannot be both changed and untouched. Matched on the game_id,
     // not the name: the name is what may just have been edited, and two games
     // are allowed to share one.
-    let changed: Vec<&str> = plan.edit.iter().map(|game| game.slug.as_str()).collect();
+    let changed: Vec<&str> = plan.edit.iter().map(|game| game.game_id.as_str()).collect();
     let untouched: Vec<&Entry> = plan
         .keep
         .iter()
         .filter(|entry| {
-            !catalog::slugOf(entry).is_some_and(|slug| changed.contains(&slug.as_str()))
+            !catalog::gameIdOf(entry).is_some_and(|game_id| changed.contains(&game_id.as_str()))
         })
         .collect();
     if !untouched.is_empty() {
@@ -422,24 +434,65 @@ fn working(app: &mut App, ui: &mut egui::Ui) {
     ui.label(egui::RichText::new(&job.title).strong());
     ui.add_space(8.0);
 
-    let bar = match job.fraction {
-        Some(fraction) => egui::ProgressBar::new(fraction).show_percentage(),
-        None => egui::ProgressBar::new(0.0).animate(true),
-    };
-    ui.add(bar.desired_width(ui.available_width().min(640.0)));
-    ui.add_space(8.0);
-    ui.label(egui::RichText::new(&job.label).weak());
+    // Fixed regardless of what's shown on the right, so neither bar shifts
+    // width the moment an ETA or a game name appears.
+    let bar_width = (ui.available_width() - BAR_LABEL_WIDTH).clamp(0.0, PROGRESS_BAR_WIDTH);
+
+    ui.horizontal(|ui| {
+        let bar = match job.fraction {
+            Some(fraction) => egui::ProgressBar::new(fraction),
+            None => egui::ProgressBar::new(0.0).animate(true),
+        };
+        ui.add(bar.desired_width(bar_width));
+        if let Some(eta) = job.eta {
+            ui.label(work::etaText(eta));
+        }
+    });
+
+    match job.game_fraction {
+        Some(fraction) => {
+            // No add_space above: the two bars sit directly on top of each
+            // other, one for the whole run and one for the game inside it.
+            ui.horizontal(|ui| {
+                ui.add(egui::ProgressBar::new(fraction).desired_width(bar_width));
+                if let Some(name) = &job.game_label {
+                    ui.label(name);
+                }
+            });
+            if let Some(file) = &job.file_label {
+                ui.add(
+                    egui::Label::new(egui::RichText::new(truncateFileLabel(file)).weak())
+                        .truncate(),
+                );
+            }
+        }
+        None => {
+            ui.add_space(8.0);
+            ui.label(egui::RichText::new(&job.label).weak());
+        }
+    }
 
     if job.cancellable {
         ui.add_space(12.0);
         ui.label(
             egui::RichText::new(
-                "Cancelling removes what this run has copied so far. Games that were already \
-                 on the cartridge are left alone.",
+                "Cancelling stops after the file being copied. The games that finished stay \
+                 on the cartridge, and the one interrupted resumes from that file next time.",
             )
             .weak(),
         );
     }
+}
+
+/// Keeps a long copy path on one line by dropping leading directories, not
+/// the filename — the piece a person actually recognises.
+fn truncateFileLabel(path: &str) -> String {
+    let chars: Vec<char> = path.chars().collect();
+    if chars.len() <= TRUNCATED_PATH_CHARS {
+        return path.to_string();
+    }
+    let start = chars.len() - (TRUNCATED_PATH_CHARS - 1);
+    format!("…{}", chars[start..].iter().collect::<String>())
 }
 
 fn done(app: &mut App, ui: &mut egui::Ui) {
@@ -454,12 +507,35 @@ fn done(app: &mut App, ui: &mut egui::Ui) {
         Some(Err(problem)) if problem == "cancelled" => {
             ui.colored_label(WARN, egui::RichText::new("Cancelled.").strong());
             ui.add_space(8.0);
-            ui.label("Nothing this run copied was left behind. The cartridge is as it was.");
+            ui.label(
+                "The games that finished are on the cartridge and its catalog lists them. \
+                 The one that was interrupted is not listed, and nothing else was touched.",
+            );
+            if app.retryable {
+                ui.add_space(4.0);
+                ui.label(
+                    egui::RichText::new(
+                        "Try again carries on from the file it stopped at, rather than \
+                         copying that game from the start.",
+                    )
+                    .weak(),
+                );
+            }
         }
         Some(Err(problem)) => {
             ui.colored_label(BAD, egui::RichText::new("It didn't work.").strong());
             ui.add_space(8.0);
             ui.label(problem);
+            if app.retryable {
+                ui.add_space(8.0);
+                ui.label(
+                    egui::RichText::new(
+                        "Whatever finished copying is on the cartridge and listed in its \
+                         catalog. Try again picks the rest up from where it stopped.",
+                    )
+                    .weak(),
+                );
+            }
         }
         None => {
             ui.label("Nothing to report.");

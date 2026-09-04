@@ -49,6 +49,7 @@ installer/
     cartridge.rs  the write itself: copy, catalog, config, launcher
     listener.rs   job 2 — install folder, Run entry, uninstall
     copy.rs       the cancellable, measured file copy underneath it all
+    progress.rs   the per-game ledger an interrupted transfer resumes from
     version.rs    x.y.z — its own, and the one a cartridge's signature states
     autoplay.rs   the Windows AutoRun nudge
     font.rs, image.rs, clipboard.rs, reg.rs, shell.rs   the small OS errands
@@ -196,11 +197,11 @@ Two things follow from putting it in the plan rather than applying it on the key
 
 - **A rename alone is a plan worth running.** `Plan::is_empty` counts the label, so a cartridge
   can be renamed without also adding or removing a game.
-- **It is written last — after `launcher.exe`.** A cancelled or failed run never reaches it,
-  which is what keeps "the cartridge is as it was" literally true of a cancel, and it means the
-  rename needs no rollback entry. A rename that fails on its own comes back as a *warning* on
-  the Done screen, not an error: the cartridge was written correctly, and reporting otherwise
-  would say a working cartridge doesn't work.
+- **It is written last — after `launcher.exe`.** A cancelled or failed run never reaches it, so
+  the drive keeps the name it had; the retry that resumes the copy is what finally applies the new
+  one. A rename that fails on its own comes back as a *warning* on the Done screen, not an error:
+  the cartridge was written correctly, and reporting otherwise would say a working cartridge
+  doesn't work.
 
 What a label may contain is a property of the filesystem and nothing else — 32 characters on
 NTFS, 11 on the FAT family, which also refuses `* ? / \ | . , ; : + = [ ] < > "`. That is
@@ -295,6 +296,13 @@ label. See [Naming a cartridge](#naming-a-cartridge).
 
 `assets/EBWebView/` is **not** created by the installer — the launcher makes it on first run.
 
+One more file sits inside each game folder: `games/<game_id>/upload_progress.txt`, the ledger of
+files that game's copy has committed. It is **not** deleted when the copy finishes, and that is
+the point — the resume is a property of the cartridge rather than of the wizard's session. Close
+the installer mid-write, reopen it, add the same folder again, and not one byte it already holds
+is copied. It also holds the source folder's path: a ledger naming a *different* source is an
+unrelated copy under a reused game id, and that folder is cleared rather than merged into.
+
 ### Executable auto-detection
 
 The fiddliest part of job 1. For each chosen game folder:
@@ -322,7 +330,7 @@ total it produces is what the free-space check and the progress bar both use.
 
 ### Cover images
 
-One image per game, chosen by the user, copied to `assets/images/<slug>.<ext>`. The extension is
+One image per game, chosen by the user, copied to `assets/images/<game_id>.<ext>`. The extension is
 kept rather than forced to `.png`: the launcher hands the path to the webview, which goes by
 content and not by name, and renaming a `.webp` to `.png` only makes the cartridge harder to
 read later.
@@ -343,6 +351,12 @@ reject formats the webview renders perfectly well.
 `catalog.json` is the array of `{ name, exe, image }` the launcher deserializes into its
 `Game` struct. Paths are **relative to the cartridge root** (`games/bg3/bg3.exe`,
 `assets/images/bg3.png`), and `name` defaults to the game folder's name, editable by the user.
+
+It is written **after each game is copied**, not once at the end. Every one of those writes names
+only games already on the drive whole, so a run cut short leaves a catalog the launcher can read
+and a cartridge that is merely smaller than intended. It is also what makes resuming need no
+state of its own: the next run finds the copied games in the catalog, and they drop out of the
+plan without being copied again.
 
 ## Job 2 — Install the listener
 
@@ -437,8 +451,8 @@ and no way back to which was which. Refusing costs one click: remove the existin
 rename the folder being added.
 
 The check runs twice over, because there are two ways to collide: the same source folder
-added twice in one session, and a folder whose slug matches a game already on the cartridge.
-A *third* collision — two differently-named games that squash to the same slug (`Game: II`
+added twice in one session, and a folder whose game id matches a game already on the cartridge.
+A *third* collision — two differently-named games that squash to the same game id (`Game: II`
 and `Game II`) — is not a user mistake and is silently suffixed instead.
 
 ### Free space — **precheck, and handle the failure anyway**
@@ -449,11 +463,12 @@ measurement is a sum of file sizes and what a filesystem consumes is that plus p
 and cluster rounding — and because filling a cartridge to the last byte leaves the launcher no
 room for its log and WebView2 cache.
 
-It is a precheck, not a guarantee, so the copy still handles running out mid-way. That path
-is the same one cancel takes: everything **this run** created is removed, content that was
-already on the cartridge is untouched, and `catalog.json` — written last — still describes
-the cartridge as it was. A failure leaves a cartridge that is *older* than intended, never
-one listing games it doesn't have.
+It is a precheck, not a guarantee, so the copy still handles running out mid-way. That path is
+the same one cancel takes, and **nothing is deleted**: the games that finished are named by the
+`catalog.json` written after each of them, and the game that was interrupted keeps its folder
+and the ledger beside it. **Try again** on the Done screen rebuilds the plan against the drive as
+it now stands and carries that game on from the file it stopped at. A failure leaves a cartridge
+that is *smaller* than intended, never one listing games it doesn't have.
 
 Space that removals will release is not subtracted from the estimate. Removals happen first,
 so a tight plan simply proceeds with the room they freed, and one that passes without them
@@ -494,9 +509,12 @@ Signature-based trust used to be the second item here. It shipped — see
       Windows. Installs left by an earlier build elsewhere are cleared out.
 - [x] Edit mode: add games, remove games, rename the cartridge, refresh a stale launcher.
 - [x] Change a game already on the cartridge — its name, its executable, its Steam flag and app
-      id, its cover — without copying the folder again. The slug never moves, so a rename is a
+      id, its cover — without copying the folder again. The game id never moves, so a rename is a
       catalog rewrite and nothing else.
-- [x] Free-space precheck and failure/rollback handling.
+- [x] Free-space precheck and failure handling.
+- [x] Resume an interrupted write: a ledger of finished files inside each game folder,
+      `catalog.json` after every game, and **Try again** on the Done screen. A cancel or a
+      failure keeps what copied instead of throwing it away.
 - [x] Uninstall / repair path.
 - [x] **Exercised end to end on real media**: a cartridge written to a physical drive, then
       unplugged, replugged and booted by an installed listener.

@@ -13,11 +13,11 @@
 mod games;
 mod listener;
 
+use common::cartridge as contract;
+
 use crate::app::{App, Mode, Screen};
-use crate::catalog::{self, Entry};
-use crate::constants::{
-    BAD, BAR_LABEL_WIDTH, GOOD, PROGRESS_BAR_WIDTH, TRUNCATED_PATH_CHARS, WARN,
-};
+use crate::catalog::Entry;
+use crate::constants::{BAD, GOOD, WARN};
 use crate::payload;
 use crate::volume::humanBytes;
 use crate::work;
@@ -375,7 +375,7 @@ fn review(app: &mut App, ui: &mut egui::Ui) {
         .keep
         .iter()
         .filter(|entry| {
-            !catalog::gameIdOf(entry).is_some_and(|game_id| changed.contains(&game_id.as_str()))
+            !contract::slugOf(&entry.exe).is_some_and(|slug| changed.contains(&slug.as_str()))
         })
         .collect();
     if !untouched.is_empty() {

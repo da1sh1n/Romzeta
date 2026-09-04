@@ -26,10 +26,10 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 
+use common::cartridge as contract;
+
 use crate::catalog::{self, Entry};
-use crate::constants::{
-    CONFIG_FILE, FREE_SPACE_SLACK, KEEPER_NAME, LAUNCHER_NAME, UPLOAD_PROGRESS_FILE,
-};
+use crate::constants::FREE_SPACE_SLACK;
 use crate::copy;
 use crate::payload;
 use crate::progress;
@@ -193,7 +193,7 @@ pub fn apply(
     let mut done = 0u64;
     let mut moved = 0u64;
 
-    for dir in [crate::constants::GAMES_DIR, crate::constants::IMAGES_DIR] {
+    for dir in [contract::GAMES_DIR, contract::IMAGES_DIR] {
         fs::create_dir_all(root.join(dir))
             .map_err(|e| format!("{}/ could not be created: {e}", dir))?;
     }
@@ -211,10 +211,52 @@ pub fn apply(
         removeEntry(root, entry)?;
     }
 
-    // Edits move at most one cover each and never touch a game folder. They come
-    // before the copying because the catalog is now written once per game copied,
-    // and the first of those writes would otherwise name a cover that is still to
-    // arrive.
+    // Everything this run created, newest last. Only these are undone on
+    // failure — content that was already on the cartridge is never touched.
+    let mut created: Vec<PathBuf> = Vec::new();
+
+    for game in &plan.add {
+        let destination = root.join(contract::GAMES_DIR).join(&game.slug);
+        created.push(destination.clone());
+
+        let result = copy::directory(&game.source, &destination, cancel, &mut |file, bytes| {
+            done += bytes;
+            report(Progress {
+                done,
+                total,
+                label: format!(
+                    "Copying {} — {}",
+                    game.name,
+                    file.file_name().unwrap_or_default().to_string_lossy()
+                ),
+            });
+        });
+        if let Err(e) = result {
+            return Err(unwind(&created, e.message()));
+        }
+
+        // The one file this program adds to a game folder rather than copying
+        // into it. Bare digits: no newline and no BOM, which is what
+        // steam_api.dll's reader and every wrapper around it agree on.
+        //
+        // Not pushed onto `created` — `destination` already is, and unwind takes
+        // the whole folder with it.
+        if let Some(appid) = game.appid {
+            let file = steam::appidFileIn(&destination, &game.exeRelative);
+            if let Err(e) = copy::bytes(&file, appid.to_string().as_bytes()) {
+                return Err(unwind(&created, e.message()));
+            }
+        }
+
+        let cover = root.join(catalog::imagePath(&game.slug, &game.image));
+        created.push(cover.clone());
+        if let Err(e) = copy::single(&game.image, &cover, cancel) {
+            return Err(unwind(&created, e.message()));
+        }
+    }
+
+    // Edits move at most one cover each and never touch a game folder, so they
+    // sit after the copying and before the catalog that will name their result.
     for game in &plan.edit {
         report(Progress {
             done,
@@ -321,9 +363,11 @@ pub fn apply(
     // config.toml is look and feel, and it belongs to whoever owns the
     // cartridge: seeded when absent, never overwritten. The same rule the
     // launcher applies to it on a real cartridge (../../launcher/src/content.rs).
-    let config = root.join(CONFIG_FILE);
-    if !config.exists() {
-        copy::bytes(&config, crate::constants::LAUNCHER_CONFIG).map_err(|e| e.message())?;
+    let config = root.join(contract::CONFIG_FILE);
+    if !config.exists()
+        && let Err(e) = copy::bytes(&config, crate::constants::LAUNCHER_CONFIG)
+    {
+        return Err(unwind(&created, e.message()));
     }
 
     // The launcher *is* refreshed, unlike the config: it is program, not
@@ -331,13 +375,23 @@ pub fn apply(
     // up a newer one. Refreshing it also re-establishes identity — the signature
     // rides inside these bytes — so an old cartridge edited by a new installer
     // comes away trusted by whatever listener that installer ships with.
-    let launcher = payload::launcher()?;
-    copy::bytes(&root.join(LAUNCHER_NAME), &launcher).map_err(|e| e.message())?;
+    let launcher = match payload::launcher() {
+        Ok(bytes) => bytes,
+        Err(problem) => return Err(unwind(&created, problem)),
+    };
+    if let Err(e) = copy::bytes(&root.join(contract::LAUNCHER_NAME), &launcher) {
+        return Err(unwind(&created, e.message()));
+    }
 
     // The keeper travels with the launcher: refreshed on the same schedule, so
     // a cartridge edited by a new installer always has the two in step.
-    let keeper = payload::keeper()?;
-    copy::bytes(&root.join(KEEPER_NAME), &keeper).map_err(|e| e.message())?;
+    let keeper = match payload::keeper() {
+        Ok(bytes) => bytes,
+        Err(problem) => return Err(unwind(&created, problem)),
+    };
+    if let Err(e) = copy::bytes(&root.join(contract::KEEPER_NAME), &keeper) {
+        return Err(unwind(&created, e.message()));
+    }
 
     // The name comes after even the launcher, so a cancelled or failed run never
     // reaches it: the drive keeps the name it had, and the retry that resumes the
@@ -365,15 +419,15 @@ fn writeCatalog(root: &Path, entries: &[Entry]) -> Result<(), String> {
 
 /// Deletes one catalog entry's files. Paths that don't resolve to somewhere
 /// inside the cartridge are skipped rather than followed — see
-/// `catalog::gameDir`.
+/// `contract::gameDir`.
 fn removeEntry(root: &Path, entry: &Entry) -> Result<(), String> {
-    if let Some(dir) = catalog::gameDir(root, entry)
+    if let Some(dir) = contract::gameDir(root, &entry.exe)
         && dir.is_dir()
     {
         fs::remove_dir_all(&dir)
             .map_err(|e| format!("{} could not be removed: {e}", dir.display()))?;
     }
-    if let Some(cover) = catalog::imageFile(root, entry)
+    if let Some(cover) = contract::imageFile(root, &entry.image)
         && cover.is_file()
     {
         let _ = fs::remove_file(cover); // a leftover cover is harmless

@@ -4,18 +4,11 @@
 // v3.0 or later. Romzeta comes with ABSOLUTELY NO WARRANTY. See the LICENSE file
 // or <https://www.gnu.org/licenses/> for details.
 
-//! Builds the window and the webview in it, injects config and catalog as page
-//! globals, handles the four IPC messages, and runs the event loop.
-//!
-//! ```text
-//! close             the close button
-//! hide              the page's outro finished; a game is up
-//! launch:<id>       a cover was chosen
-//! mode:<name>       the order control changed; one of `order::MODES`
-//! order:<a,b,c>     covers were dragged into a new order in arrange mode
-//! ```
+//! Builds the window and the webview in it, and runs the event loop. The
+//! wire itself — what each IPC message means — is `ipc::handleIpc`; what the
+//! page is handed at load is `page::initScript`.
 
-// ########## WINDOW, WEBVIEW AND IPC ##########
+// ########## WINDOW, WEBVIEW AND EVENT LOOP ##########
 
 use std::path::{Path, PathBuf};
 use std::thread;
@@ -28,10 +21,10 @@ use tao::window::WindowBuilder;
 use wry::{WebContext, WebViewBuilder, WebViewBuilderExtWindows};
 
 use crate::catalog;
-use crate::config::Config;
 use crate::constants::*;
+use crate::ipc::Action;
 use crate::window;
-use crate::{assets, config, keeper, launch, order, tray};
+use crate::{assets, config, game_output, ipc, keeper, launch, order, page, tray};
 
 /// `pub` so `tray` can send `TrayRestoreRequested` back into
 /// this event loop.
@@ -56,11 +49,44 @@ pub enum UserEvent {
     },
 }
 
+/// The event loop's own mutable state. Collapsed from four independent
+/// locals into one struct the loop owns, so what the loop is tracking is
+/// declared in one place rather than four.
+struct LoopState {
+    /// Set once a game is confirmed up: the page is playing its outro and will
+    /// ask to go, and this is the deadline by which we go regardless.
+    hide_deadline: Option<Instant>,
+    /// Raised by whichever of those two arrives first, and lowered again at the
+    /// end of the pass that acts on it — the launcher can be brought back from
+    /// the taskbar and start a second game.
+    hiding: bool,
+    /// Latches on the first request to quit. Control flow is decided at the end
+    /// of every pass, and tao keeps delivering events (window teardown, redraw
+    /// bookkeeping) after Exit is asked for — without this latch one of those
+    /// passes overwrites Exit with Wait, and the launcher lives on as a
+    /// process with no window, still holding the single-instance mutex.
+    exiting: bool,
+    /// The end of the grace period `window::raise` opened. Cleared once it has
+    /// been acted on, so the drop happens exactly once.
+    topmost_until: Option<Instant>,
+}
+
+impl LoopState {
+    fn new() -> Self {
+        Self {
+            hide_deadline: None,
+            hiding: false,
+            exiting: false,
+            topmost_until: Some(Instant::now() + TOPMOST_GRACE),
+        }
+    }
+}
+
 /// Opens the launcher window and runs until it closes.
 pub fn run(base_dir: &Path) -> wry::Result<()> {
     let config = config::load(base_dir);
     let games = catalog::load(base_dir);
-    let initScript = initScript(base_dir, &config, &games);
+    let init_script = page::initScript(base_dir, &config, &games);
 
     // WebView2's user-data folder is the engine's only on-disk footprint. We
     // point it at assets/, so the engine drops its (fixed-name) EBWebView
@@ -107,10 +133,8 @@ pub fn run(base_dir: &Path) -> wry::Result<()> {
     // Before `proxy` is moved into the IPC handler below: the tray icon's
     // own window needs a clone to send `TrayRestoreRequested` back here.
     if !tray::init(proxy.clone()) {
-        common::log::appendLine(
-            &base_dir.join(LOG_FILE),
-            "failed to create the tray icon window; continuing without one",
-        );
+        game_output::Log::open(base_dir)
+            .line("failed to create the tray icon window; continuing without one");
     }
 
     let base_for_launch = base_dir.to_path_buf();
@@ -132,7 +156,7 @@ pub fn run(base_dir: &Path) -> wry::Result<()> {
             assets::handleRequest(&base_for_protocol, request)
         })
         .with_url("app://localhost")
-        .with_initialization_script(initScript)
+        .with_initialization_script(init_script)
         .with_additional_browser_args(
             "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection \
              --disable-gpu --disable-extensions --disable-background-networking \
@@ -142,97 +166,70 @@ pub fn run(base_dir: &Path) -> wry::Result<()> {
         )
         .with_background_color(backgroundRgba(&config.primary_color))
         .with_ipc_handler(move |request| {
-            let body = request.body().as_str();
-            if body == "close" {
-                let _ = proxy.send_event(UserEvent::CloseRequested);
-                return;
-            }
-            if body == "hide" {
-                let _ = proxy.send_event(UserEvent::HideRequested);
-                return;
-            }
-
-            // The order control. Checked against the four names rather than
-            // stored as given: a mode this launcher doesn't know is a bug on the
-            // page's side, and writing it down would turn one bad message into a
-            // config that reads wrong forever.
-            if let Some(mode) = body.strip_prefix("mode:") {
-                if order::isMode(mode) {
-                    config::store(&base_for_settings, "order_mode", mode.into());
+            match ipc::handleIpc(request.body().as_str()) {
+                Action::Close => {
+                    let _ = proxy.send_event(UserEvent::CloseRequested);
                 }
-                return;
-            }
-
-            // A drag in arrange mode, as the ids in their new left-to-right
-            // order. Normalized before storing, so whatever the page sends is
-            // written down as a complete, duplicate-free permutation — the file
-            // never holds a list a later run has to repair.
-            if let Some(list) = body.strip_prefix("order:") {
-                let sent: Vec<usize> = list
-                    .split(',')
-                    .filter_map(|id| id.trim().parse::<usize>().ok())
-                    .collect();
-                let normalized = order::normalize(&sent, game_count);
-                config::store(&base_for_settings, "user_order", config::ids(&normalized));
-                return;
-            }
-
-            let Some(index) = body.strip_prefix("launch:") else {
-                return;
-            };
-            let Ok(index) = index.parse::<usize>() else {
-                return;
-            };
-            let Some(game) = games.get(index) else {
-                return;
-            };
-
-            // The whole launch goes to a worker thread, which reports back
-            // through the same proxy the close button uses. Not one step of it
-            // may happen here: a game flagged `steam` waits up to STEAM_WAIT for
-            // the client before anything is even spawned, and blocking the UI
-            // thread would freeze the very animation that exists to show the
-            // player something is happening.
-            let proxy = proxy.clone();
-            let base = base_for_launch.clone();
-            let game = game.clone();
-            thread::spawn(move || {
-                let (ok, message, pid, playtime) =
-                    match launch::run(&base, &game, show_console_window) {
-                        launch::Outcome::Started(pid) => {
-                            let playtime = common::cartridge::gameDir(&base, &game.exe)
-                                .map(|dir| dir.join(common::cartridge::PLAYTIME_FILE));
-                            (true, String::new(), Some(pid), playtime)
-                        }
-                        launch::Outcome::Failed(message) => (false, message, None, None),
+                Action::Hide => {
+                    let _ = proxy.send_event(UserEvent::HideRequested);
+                }
+                // The order control. Checked against the known names rather
+                // than stored as given: a mode this launcher doesn't know is
+                // a bug on the page's side, and writing it down would turn
+                // one bad message into a config that reads wrong forever.
+                Action::Mode(mode) => {
+                    if order::isMode(&mode) {
+                        config::store(&base_for_settings, "order_mode", mode.into());
+                    }
+                }
+                // A drag in arrange mode, as the ids in their new left-to-right
+                // order. Normalized before storing, so whatever the page sent
+                // is written down as a complete, duplicate-free permutation —
+                // the file never holds a list a later run has to repair.
+                Action::Order(sent) => {
+                    let normalized = order::normalize(&sent, game_count);
+                    config::store(&base_for_settings, "user_order", config::ids(&normalized));
+                }
+                Action::Launch(index) => {
+                    let Some(game) = games.get(index) else {
+                        return;
                     };
-                let _ = proxy.send_event(UserEvent::LaunchOutcome {
-                    index,
-                    ok,
-                    message,
-                    pid,
-                    playtime,
-                });
-            });
+
+                    // The whole launch goes to a worker thread, which reports
+                    // back through the same proxy the close button uses. Not
+                    // one step of it may happen here: a game flagged `steam`
+                    // waits up to STEAM_WAIT for the client before anything is
+                    // even spawned, and blocking the UI thread would freeze
+                    // the very animation that exists to show the player
+                    // something is happening.
+                    let proxy = proxy.clone();
+                    let base = base_for_launch.clone();
+                    let game = game.clone();
+                    thread::spawn(move || {
+                        let (ok, message, pid, playtime) =
+                            match launch::run(&base, &game, show_console_window) {
+                                launch::Outcome::Started(pid) => {
+                                    let playtime = common::cartridge::gameDir(&base, &game.exe)
+                                        .map(|dir| dir.join(common::cartridge::PLAYTIME_FILE));
+                                    (true, String::new(), Some(pid), playtime)
+                                }
+                                launch::Outcome::Failed(message) => (false, message, None, None),
+                            };
+                        let _ = proxy.send_event(UserEvent::LaunchOutcome {
+                            index,
+                            ok,
+                            message,
+                            pid,
+                            playtime,
+                        });
+                    });
+                }
+                Action::Unknown => {}
+            }
         })
         .build(&window)?;
 
-    // Set once a game is confirmed up: the page is playing its outro and will
-    // ask to go, and this is the deadline by which we go regardless.
-    let mut hide_deadline: Option<Instant> = None;
-    // Raised by whichever of those two arrives first, and lowered again at the
-    // end of the pass that acts on it — the launcher can be brought back from
-    // the taskbar and start a second game.
-    let mut hiding = false;
-    // Latches on the first request to quit. Control flow is decided at the end
-    // of every pass, and tao keeps delivering events (window teardown, redraw
-    // bookkeeping) after Exit is asked for — without this latch one of those
-    // passes overwrites Exit with Wait, and the launcher lives on as a
-    // process with no window, still holding the single-instance mutex.
-    let mut exiting = false;
-    // The end of the grace period window::raise opened. Cleared once it has been
-    // acted on, so the drop happens exactly once.
-    let mut topmost_until = Some(Instant::now() + TOPMOST_GRACE);
+    let mut state = LoopState::new();
 
     event_loop.run(move |event, _, control_flow| {
         match event {
@@ -241,14 +238,14 @@ pub fn run(base_dir: &Path) -> wry::Result<()> {
                 ..
             }
             | Event::UserEvent(UserEvent::CloseRequested) => {
-                exiting = true;
+                state.exiting = true;
                 tray::remove();
             }
-            Event::UserEvent(UserEvent::HideRequested) => hiding = true,
+            Event::UserEvent(UserEvent::HideRequested) => state.hiding = true,
             Event::UserEvent(UserEvent::TrayRestoreRequested) => {
                 window.set_visible(true);
                 window::raise(&window);
-                topmost_until = Some(Instant::now() + TOPMOST_GRACE);
+                state.topmost_until = Some(Instant::now() + TOPMOST_GRACE);
                 tray::remove();
             }
             Event::UserEvent(UserEvent::LaunchOutcome {
@@ -268,19 +265,13 @@ pub fn run(base_dir: &Path) -> wry::Result<()> {
                 );
                 let _ = webview.evaluate_script(&script);
                 if ok {
-                    if let Some(pid) = pid {
-                        if pid > 0 {
-                            if let Err(error) =
-                                keeper::spawn(&base_for_usage, pid, playtime.as_deref())
-                            {
-                                common::log::appendLine(
-                                    &base_for_usage.join(LOG_FILE),
-                                    &format!(
-                                        "failed to start detached keeper for pid {pid}: {error}"
-                                    ),
-                                );
-                            }
-                        }
+                    if let Some(pid) = pid
+                        && pid > 0
+                        && let Err(error) = keeper::spawn(&base_for_usage, pid, playtime.as_deref())
+                    {
+                        game_output::Log::open(&base_for_usage).line(&format!(
+                            "failed to start detached keeper for pid {pid}: {error}"
+                        ));
                     }
                     // "Last opened" means opened, not attempted: a game that
                     // failed to start has told the player nothing about what
@@ -294,7 +285,7 @@ pub fn run(base_dir: &Path) -> wry::Result<()> {
                     // a stick, and nothing waits on the result.
                     usage_order = order::promote(&usage_order, game_count, index);
                     config::store(&base_for_usage, "usage_order", config::ids(&usage_order));
-                    hide_deadline = Some(Instant::now() + LAUNCH_HIDE_FALLBACK);
+                    state.hide_deadline = Some(Instant::now() + LAUNCH_HIDE_FALLBACK);
                 }
             }
             _ => {}
@@ -306,41 +297,44 @@ pub fn run(base_dir: &Path) -> wry::Result<()> {
         // window's lifetime; `window` is also what the topmost drop needs.)
         // Let-chains: bind the deadline and test it in one condition, so an
         // unarmed `None` and a deadline not yet reached take the same path.
-        if let Some(deadline) = hide_deadline
+        if let Some(deadline) = state.hide_deadline
             && Instant::now() >= deadline
         {
-            hiding = true;
+            state.hiding = true;
         }
-        if let Some(deadline) = topmost_until
+        if let Some(deadline) = state.topmost_until
             && Instant::now() >= deadline
         {
             window::dropTopmost(&window);
-            topmost_until = None;
+            state.topmost_until = None;
         }
-        if hiding {
-            hiding = false;
+        if state.hiding {
+            state.hiding = false;
             // Disarmed here rather than left to expire, so the page's request
             // and the backstop can't minimize the same launch twice.
-            hide_deadline = None;
-            topmost_until = None;
+            state.hide_deadline = None;
+            state.topmost_until = None;
             window::hide(&window);
             if !tray::show() {
-                common::log::appendLine(
-                    &base_for_usage.join(LOG_FILE),
-                    "failed to add the tray icon; continuing without one",
-                );
+                game_output::Log::open(&base_for_usage)
+                    .line("failed to add the tray icon; continuing without one");
             }
             // Off screen is the only moment the outro can be torn down without
             // being seen unwinding.
             let _ = webview.evaluate_script("window.__launchReset && window.__launchReset();");
         }
-        *control_flow = if exiting {
+        *control_flow = if state.exiting {
             ControlFlow::Exit
         } else {
             // Whichever is sooner: two independent deadlines can be armed at
             // once, and waking at the later one would let the earlier pass
             // unnoticed until some other event happened to arrive.
-            match hide_deadline.into_iter().chain(topmost_until).min() {
+            match state
+                .hide_deadline
+                .into_iter()
+                .chain(state.topmost_until)
+                .min()
+            {
                 Some(deadline) => ControlFlow::WaitUntil(deadline),
                 None => ControlFlow::Wait,
             }
@@ -374,63 +368,4 @@ fn backgroundRgba(color: &str) -> wry::RGBA {
         [r, g, b] => (r, g, b, 255),
         _ => (0, 0, 0, 255),
     }
-}
-
-/// Everything the page needs before its own scripts run, as four globals.
-///
-/// Handed over this way rather than fetched: `fetch()`ing catalog.json from the
-/// page would hit CORS restrictions. serde_json handles escaping, so a color or
-/// a game name can hold anything without breaking out of the script.
-fn initScript(base_dir: &Path, config: &Config, games: &[catalog::Game]) -> String {
-    let ui_settings = serde_json::json!({
-        "borderGap": config.border_gap,
-        "imageGap": config.image_gap,
-        "cornerRadius": config.corner_radius,
-        // The palette. Everything else the page draws that isn't cover art or
-        // one of the two semantic states is one of these or a shade of one.
-        "primaryColor": config.primary_color,
-        "secondaryColor": config.secondary_color,
-        "accentColor": config.accent_color,
-        "shadowSize": config.shadow_size,
-        "shadowFade": config.shadow_fade,
-        "errorBorderColor": config.error_border_color,
-        "errorBorderWidth": config.error_border_width,
-        "errorTextColor": config.error_text_color,
-        "missingSignColor": config.missing_sign_color,
-        "missingDim": config.missing_dim,
-        "overlayColor": config.overlay_color,
-        "loadingRingColor": config.loading_ring_color,
-        "loadingTextColor": config.loading_text_color,
-        "loadingTextGap": config.loading_text_gap,
-        "toolbarColor": config.toolbar_color,
-        "scrollbarColor": config.scrollbar_color,
-        "cursorColor": config.cursor_color,
-        "backgroundEffect": config.background_effect,
-        "backgroundEffectColor": config.background_effect_color,
-        "coverOpacity": config.cover_opacity,
-        // Not a config.toml knob, sent along with the look-and-feel so the page
-        // reads one object. Milliseconds, because that is what the page's timers
-        // take.
-        "minLoadingAfterFail": MIN_LOADING_AFTER_FAIL.as_millis() as u64,
-    });
-
-    // The order the covers go in. Handed over raw — the mode as the config had
-    // it and both id lists exactly as written — because the page re-sorts live
-    // when the order control changes and so has to be able to work all four modes out
-    // for itself. It repairs the lists the same way `order::normalize` does; see
-    // that module for why the rule is written down twice.
-    let order_state = serde_json::json!({
-        "mode": config.order_mode,
-        "usage": config.usage_order,
-        "user": config.user_order,
-    });
-
-    format!(
-        "window.__GAMES__ = {}; window.__SHOW_CAPTIONS__ = {}; window.__UI__ = {}; \
-         window.__ORDER__ = {};",
-        catalog::payload(base_dir, games),
-        config.show_captions,
-        ui_settings,
-        order_state
-    )
 }

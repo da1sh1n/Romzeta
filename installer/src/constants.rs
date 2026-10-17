@@ -181,13 +181,6 @@ pub const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 /// to so several interrupted games on one cartridge stay apart.
 pub const UPLOAD_PROGRESS_FILE: &str = "upload_progress.txt";
 
-/// The same, for the pass that reads the copy back. Separate because a transfer
-/// can be finished and unverified, and both halves have to resume.
-///
-/// **Nothing writes this yet** — no pass reads a copy back. The name is fixed
-/// here so the ledger code stays one implementation when one arrives.
-pub const CHECK_PROGRESS_FILE: &str = "check_progress.txt";
-
 /// Ends the ledger's header. Five of them because no path is ever this line:
 /// Windows forbids `:` outside a drive letter, so a filename cannot collide
 /// with it however the folder is named.

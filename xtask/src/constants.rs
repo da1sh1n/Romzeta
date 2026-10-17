@@ -15,6 +15,8 @@ pub const USAGE: &str = "\
 Romzeta build tool.
 
   cargo run -p xtask -- release          build and sign launcher, listener, installer
+  cargo run -p xtask -- release --no-keygen
+                                         fail instead of generating a dev key (for CI)
   cargo run -p xtask -- keygen           generate a dev signing key -> keys/dev.pub
   cargo run -p xtask -- keygen --release the one release key -> keys/romzeta.pub (committed)
   cargo run -p xtask -- sign <exe>...    sign in place

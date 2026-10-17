@@ -19,7 +19,22 @@ use crate::{keys, manifest, sign};
 /// Runs all four stages against the workspace at `root`, then verifies what it
 /// just signed. Fails at the first stage that does, leaving nothing half-signed
 /// beyond that point.
-pub fn run(root: &Path) -> Result<(), String> {
+///
+/// `no_keygen` is the CI escape hatch: a listener with no trust anchor cannot
+/// compile at all, so a fresh clone would otherwise get a dev key generated for
+/// it silently. Checked first — earlier and cheaper than failing deep inside
+/// `listener/build.rs`.
+pub fn run(root: &Path, no_keygen: bool) -> Result<(), String> {
+    if keys::anchors(root).is_empty() {
+        if no_keygen {
+            return Err("no trust anchor in keys/ and --no-keygen was given. Run \
+                 `cargo run -p xtask -- keygen` first."
+                .to_string());
+        }
+        println!("No signing key yet — generating a dev key (once per machine).");
+        keys::keygen(root, false)?;
+    }
+
     // Before anything is built: a set of programs that disagree about their own
     // compatibility generation is not a release, and finding that out after two
     // link steps helps nobody.

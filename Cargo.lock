@@ -336,8 +336,9 @@ dependencies = [
 name = "common"
 version = "0.3.0"
 dependencies = [
- "installer",
+ "common",
  "serde",
+ "serde_json",
  "sigblock",
  "testkit",
  "windows-sys 0.61.2",

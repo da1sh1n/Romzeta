@@ -10,12 +10,11 @@
 
 // ########## THE GAME LIST ##########
 
-use std::fs;
 use std::path::Path;
 
 use common::cartridge as contract;
 
-use crate::constants::LOG_FILE;
+use crate::game_output::Log;
 
 /// The launcher's name for a catalog entry. An alias rather than a fresh type:
 /// the fields are the shared contract's own (`name`, `exe`, `image`, `steam`),
@@ -30,24 +29,26 @@ pub type Game = contract::Entry;
 /// reason, never a dead process: the README tells people to hand-edit this
 /// file, and a stray comma must cost the covers, not the window.
 pub fn load(base_dir: &Path) -> Vec<Game> {
+    let log = Log::open(base_dir);
+
+    // A missing catalog is normal for the installer but not for the launcher —
+    // `content::ensureLayout` was supposed to seed it — so this check, and the
+    // word it logs, belongs here rather than in `common::catalog::read`, whose
+    // missing-file case is silently `Ok(vec![])`.
     let path = base_dir.join(contract::CATALOG_FILE);
-    let json = match fs::read_to_string(&path) {
-        Ok(json) => json,
-        Err(error) => {
-            common::log::appendLine(
-                &base_dir.join(LOG_FILE),
-                &format!("UNREADABLE {}: {error}", path.display()),
-            );
+    if !path.is_file() {
+        log.line(&format!("UNREADABLE {}: no such file", path.display()));
+        return Vec::new();
+    }
+
+    let games: Vec<Game> = match common::catalog::read(base_dir) {
+        Ok(games) => games,
+        Err(common::catalog::Damage::Unreadable(text)) => {
+            log.line(&format!("UNREADABLE {text}"));
             return Vec::new();
         }
-    };
-    let games: Vec<Game> = match serde_json::from_str(&json) {
-        Ok(games) => games,
-        Err(error) => {
-            common::log::appendLine(
-                &base_dir.join(LOG_FILE),
-                &format!("UNPARSABLE {}: {error}", path.display()),
-            );
+        Err(common::catalog::Damage::Unparsable(text)) => {
+            log.line(&format!("UNPARSABLE {text}"));
             return Vec::new();
         }
     };
@@ -57,14 +58,11 @@ pub fn load(base_dir: &Path) -> Vec<Game> {
         .filter(|game| {
             let contained = contract::isContained(&game.exe) && contract::isContained(&game.image);
             if !contained {
-                common::log::appendLine(
-                    &base_dir.join(LOG_FILE),
-                    &format!(
-                        "REFUSED {}: catalog exe/image path escapes the cartridge \
-                         (exe {:?}, image {:?})",
-                        game.name, game.exe, game.image
-                    ),
-                );
+                log.line(&format!(
+                    "REFUSED {}: catalog exe/image path escapes the cartridge \
+                     (exe {:?}, image {:?})",
+                    game.name, game.exe, game.image
+                ));
             }
             contained
         })

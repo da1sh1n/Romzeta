@@ -36,7 +36,7 @@ fn main() -> ExitCode {
 
     // Every arm hands back the same Result, so the exit code is decided once.
     let result = match command.as_str() {
-        "release" => release::run(&root),
+        "release" => release::run(&root, rest.iter().any(|a| a == Path::new("--no-keygen"))),
         "keygen" => keys::keygen(&root, rest.iter().any(|a| a == Path::new("--release"))),
         "sign" => signAll(&root, &rest),
         "verify" => verifyAll(&root, &rest),

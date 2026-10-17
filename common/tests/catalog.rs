@@ -4,17 +4,11 @@
 // v3.0 or later. Romzeta comes with ABSOLUTELY NO WARRANTY. See the LICENSE file
 // or <https://www.gnu.org/licenses/> for details.
 
-//! `catalog.json` as the installer writes it, checked against the two rules the
-//! launcher reads it by: serde's shape, and the containment filter that decides
-//! which rows reach the shelf.
-
-#![allow(non_snake_case)] // camelCase functions
+//! `catalog.json` as `common::catalog` reads and writes it, checked against
+//! the containment filter that decides which rows reach the launcher's shelf.
 
 // ########## THE CATALOG CONTRACT ##########
 
-// Only the installer is linked here, never the launcher too. Both build scripts
-// embed a VERSION resource into every target of their crate, so a test binary
-// holding both libs fails to link with CVT1100 duplicate resource.
 mod common;
 
 use ::common::cartridge::{CATALOG_FILE, Entry, isContained};
@@ -46,19 +40,19 @@ fn fixture() -> Vec<Entry> {
 }
 
 #[test]
-fn the_installer_writes_a_catalog_it_reads_back_unchanged() {
+fn a_catalog_reads_back_unchanged() {
     runTest(|| {
         let want = fixture();
-        let scratch = Scratch::new("the_installer_writes_a_catalog_it_reads_back_unchanged");
+        let scratch = Scratch::new("a_catalog_reads_back_unchanged");
         let root = scratch.path();
 
         let mut proved = checks();
-        match installer::catalog::write(root, &want) {
+        match ::common::catalog::write(root, &want) {
             Ok(()) => proved.expect(true, "the catalog writes"),
             Err(error) => proved.expect(false, &format!("the catalog writes: {error}")),
         }
 
-        let got = match installer::catalog::read(root) {
+        let got = match ::common::catalog::read(root) {
             Ok(got) => got,
             Err(error) => {
                 proved.expect(false, &format!("the catalog reads back: {error}"));
@@ -88,13 +82,30 @@ fn the_installer_writes_a_catalog_it_reads_back_unchanged() {
 }
 
 #[test]
+fn a_missing_catalog_reads_as_an_empty_list() {
+    runTest(|| {
+        let scratch = Scratch::new("a_missing_catalog_reads_as_an_empty_list");
+        let mut proved = checks();
+
+        match ::common::catalog::read(scratch.path()) {
+            Ok(got) => proved.expect(got.is_empty(), "no file means no rows, not an error"),
+            Err(error) => proved.expect(
+                false,
+                &format!("a missing catalog is not an error: {error}"),
+            ),
+        }
+        proved.verdict()
+    });
+}
+
+#[test]
 fn steam_is_written_only_when_true_and_absent_means_false() {
     runTest(|| {
         let scratch = Scratch::new("steam_is_written_only_when_true_and_absent_means_false");
         let root = scratch.path();
         let mut proved = checks();
 
-        match installer::catalog::write(root, &fixture()) {
+        match ::common::catalog::write(root, &fixture()) {
             Ok(()) => {}
             Err(error) => {
                 proved.expect(false, &format!("the catalog writes: {error}"));
@@ -130,7 +141,7 @@ fn steam_is_written_only_when_true_and_absent_means_false() {
             );
         }
 
-        match installer::catalog::read(root) {
+        match ::common::catalog::read(root) {
             Ok(got) if got.len() == 3 => {
                 proved.expect(!got[0].steam, "the row with no steam key reads as false");
                 proved.expect(got[1].steam, "the row that wrote true reads as true");
@@ -146,9 +157,10 @@ fn steam_is_written_only_when_true_and_absent_means_false() {
 fn every_row_the_installer_writes_survives_the_launchers_filter() {
     runTest(|| {
         // `launcher::catalog::load` drops any row failing this predicate on
-        // either field. Linking the launcher here is what the duplicate VERSION
-        // resource forbids, so the predicate itself is what gets pinned — a
-        // writer that starts emitting a path it rejects fails this test.
+        // either field. Linking the launcher here would carry a second VERSION
+        // resource into the test binary, so the predicate itself is what gets
+        // pinned — a writer that starts emitting a path it rejects fails this
+        // test.
         let mut proved = checks();
         for (i, entry) in fixture().iter().enumerate() {
             proved.expect(

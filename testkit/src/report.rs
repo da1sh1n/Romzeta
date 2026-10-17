@@ -15,12 +15,16 @@ use std::io::{self, Write};
 use std::path::PathBuf;
 use std::sync::Once;
 
-use crate::LONGEST_TEST_NAME;
 use crate::paths::{suite, testTree};
 
 /// Widest a value column gets before its row starts pushing the table out of
 /// line. Long enough for a folded checklist verdict.
 const LONGEST_VALUE: &str = "reader in, writer out, deleter out";
+
+/// Widest a test name gets across every crate's `tests/`, setting the report's
+/// first column. A longer one stops the run and asks for this to be widened,
+/// rather than quietly pushing that row's columns out of line.
+const LONGEST_TEST_NAME: &str = "every_row_the_installer_writes_survives_the_launchers_filter";
 
 /// Green and red that stay readable on a light background and a dark one.
 const PASSED_COLOUR: &str = "#3fb950";
@@ -40,7 +44,7 @@ static RUN_BEGUN: Once = Once::new();
 pub(crate) fn record(test: &str, result: &str, expected: &str, passed: bool) {
     assert!(
         test.len() <= names(),
-        "{test} is longer than this crate's LONGEST_TEST_NAME; widen it in tests/common/mod.rs"
+        "{test} is longer than testkit::report::LONGEST_TEST_NAME; widen it there"
     );
     beginRun();
 
@@ -77,12 +81,9 @@ fn verdictOf(passed: bool) -> (&'static str, &'static str) {
     }
 }
 
-/// The width of the test-name column, set by the calling crate.
+/// The width of the test-name column.
 fn names() -> usize {
-    LONGEST_TEST_NAME
-        .get()
-        .expect("testkit used outside runTest: the column width is not known yet")
-        .len()
+    LONGEST_TEST_NAME.len()
 }
 
 // ========== Starting A Category's Table ==========

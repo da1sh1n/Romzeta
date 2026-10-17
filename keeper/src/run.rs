@@ -47,7 +47,7 @@ pub fn run(base_dir: &Path, pid: u32, playtime_path: Option<PathBuf>) {
 
         keepAlive(base_dir, &mut counter);
         thread::sleep(keepalive_tick);
-        next_process_check = next_process_check + process_check_tick;
+        next_process_check += process_check_tick;
     }
 
     if let Err(error) = common::lease::clearLease() {

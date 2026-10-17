@@ -21,13 +21,11 @@ fn our_version_is_a_bare_three_part_number() {
         // installer's, but three programs answering one question three ways is
         // how the one that *is* parsed eventually drifts.
         let version = env!("CARGO_PKG_VERSION");
-        let parts: Vec<&str> = version.split('.').collect();
 
         let mut proved = checks();
-        proved.expect(parts.len() == 3, "the version has three parts");
         proved.expect(
-            parts.iter().all(|part| part.parse::<u64>().is_ok()),
-            "every part is a plain number",
+            ::common::version::parse(version).is_some(),
+            "the version is a bare x.y.z",
         );
         proved.verdict()
     });

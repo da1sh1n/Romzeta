@@ -16,6 +16,7 @@ use std::path::Path;
 use common::cartridge as contract;
 
 use crate::constants::*;
+use crate::game_output::Log;
 
 // ========== The Settings Table ==========
 
@@ -315,12 +316,10 @@ pub fn ids(list: &[usize]) -> toml_edit::Value {
 /// Never fatal, and reported only as a log line: a cartridge can sit on a
 /// write-protected stick.
 pub fn store(base_dir: &Path, key: &str, value: toml_edit::Value) {
+    let log = Log::open(base_dir);
     let path = base_dir.join(contract::CONFIG_FILE);
     let Ok(contents) = fs::read_to_string(&path) else {
-        common::log::appendLine(
-            &base_dir.join(LOG_FILE),
-            &format!("could not read config.toml to set {key}"),
-        );
+        log.line(&format!("could not read config.toml to set {key}"));
         return;
     };
     // `toml_edit`, not `toml`: this parse keeps whitespace and comments, which
@@ -328,10 +327,9 @@ pub fn store(base_dir: &Path, key: &str, value: toml_edit::Value) {
     let Ok(mut doc) = contents.parse::<toml_edit::DocumentMut>() else {
         // The same file `load` gave up on and ran from defaults. Rewriting it
         // would mean guessing at what the author meant; leave it for them.
-        common::log::appendLine(
-            &base_dir.join(LOG_FILE),
-            &format!("config.toml is not valid TOML, leaving {key} unwritten"),
-        );
+        log.line(&format!(
+            "config.toml is not valid TOML, leaving {key} unwritten"
+        ));
         return;
     };
 
@@ -355,10 +353,7 @@ pub fn store(base_dir: &Path, key: &str, value: toml_edit::Value) {
     }
 
     if let Err(error) = fs::write(&path, doc.to_string()) {
-        common::log::appendLine(
-            &base_dir.join(LOG_FILE),
-            &format!("could not write {key} to config.toml: {error}"),
-        );
+        log.line(&format!("could not write {key} to config.toml: {error}"));
     }
 }
 
@@ -402,7 +397,15 @@ pub fn syncDefaults(config_path: &Path) {
 
     // Appended rather than rewritten, so everything the author wrote above the
     // marker is untouched.
-    let _ = fs::write(config_path, contents + &addition);
+    if let Err(error) = fs::write(config_path, contents + &addition)
+        // `config_path` is always `base_dir.join(CONFIG_FILE)` — a flat
+        // filename — so its parent is the cartridge root `store` logs to.
+        && let Some(base_dir) = config_path.parent()
+    {
+        Log::open(base_dir).line(&format!(
+            "could not append default documentation to config.toml: {error}"
+        ));
+    }
 }
 
 /// One setting's default, formatted exactly as it would appear in the file.

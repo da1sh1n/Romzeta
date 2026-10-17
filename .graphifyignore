@@ -5,7 +5,7 @@
 #
 # gitignore syntax. Merged after .gitignore, so it can only ever exclude more.
 # Delete this file and re-run /graphify to get them back.
-**/tests.rs
+**/tests/
 
 # Crate manifests carry no design information graphify can use — dependency
 # lists and version pins, already covered by `xtask version`.

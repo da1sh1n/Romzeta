@@ -9,7 +9,11 @@
   - `last_played`
   - `played_count`
 - [ ] On session end, add the live counter to `playtime_seconds`, update `last_played` to the current Unix timestamp, increment `played_count`, and reset `counter.txt`.
-- [ ] Preserve the current `--playtime` override for custom file paths while defaulting to the cartridge root.
+- [x] Preserve the current `--playtime` override for custom file paths. `PLAYTIME_FLAG` and
+      `KeeperArgs.playtime_path` in [`../common/src/cartridge.rs`](../common/src/cartridge.rs)
+      carry it; [`src/main.rs`](src/main.rs) hands it to `run`.
+- [ ] Default to the cartridge root when the flag is absent. `keepAlive`
+      ([`src/run.rs`](src/run.rs)) still falls back to listing the root instead.
 - [ ] Decide whether `stats.toml` is created lazily on first run or at install time.
 - [ ] Add `first_played`, set once and never rewritten. The launcher's stats card shows it — see
       [`../launcher/TODO.md`](../launcher/TODO.md#stats-card--right-click).
@@ -58,8 +62,13 @@ live through the game's own `steam_api` DLL.
 - [ ] `src/steam_api.rs` — the dynamic binding.
 - [ ] `src/sync.rs` — the sequence below, the merge, and the write.
 - [ ] `common/src/stats.rs` — the store parser, shared with the launcher's card.
-- [ ] `common/src/steam.rs` — `APPID_FILE` and `parseAppid` out of the installer, `installPath` and
-      `activeUser` out of the launcher, so three crates stop keeping their own copies.
+- [ ] `common/src/steam.rs` — a **new** module, so this binary can reach what the other two
+      already know. Nothing is being de-duplicated: the two existing `steam.rs` files share no
+      function and no constant. From [`../installer/src/steam.rs`](../installer/src/steam.rs):
+      `APPID_FILE` and `parse` (the app-id reader, not `parseAppid` — that name does not exist).
+      From [`../launcher/src/steam.rs`](../launcher/src/steam.rs): the `InstallPath` lookup
+      inside `steamExe`, and the `ActiveUser` read inside `isReady`, neither of which is a
+      function today. The keeper has no Steam code at all yet.
 
 ### The store
 

@@ -12,12 +12,16 @@
 
 mod games;
 mod listener;
+mod widgets;
 
 use common::cartridge as contract;
 
-use crate::app::{App, Mode, Screen};
+use crate::app::{App, Mode, Screen, backTarget};
+use crate::cartridge::Failure;
 use crate::catalog::Entry;
-use crate::constants::{BAD, BAR_LABEL_WIDTH, GOOD, PROGRESS_BAR_WIDTH, TRUNCATED_PATH_CHARS, WARN};
+use crate::constants::{
+    BAD, BAR_LABEL_WIDTH, GOOD, PROGRESS_BAR_WIDTH, TRUNCATED_PATH_CHARS, WARN,
+};
 use crate::payload;
 use crate::volume::humanBytes;
 use crate::work;
@@ -29,7 +33,7 @@ use crate::work;
 pub fn configure(ctx: &egui::Context) {
     ctx.set_fonts(crate::font::definitions());
     ctx.all_styles_mut(|style| {
-        for (_, font) in style.text_styles.iter_mut() {
+        for font in style.text_styles.values_mut() {
             font.size *= 1.15;
         }
         style.spacing.item_spacing = egui::vec2(8.0, 6.0);
@@ -57,7 +61,7 @@ impl App {
                     ui.add_space(8.0);
                     match self.screen {
                         Screen::Home => home(self, ui),
-                        Screen::Volume => volumeScreen(self, ui),
+                        Screen::Volume => volumeScreen(self, &ctx, ui),
                         Screen::Games => games::screen(self, &ctx, ui),
                         Screen::Review => review(self, ui),
                         Screen::Working => working(self, ui),
@@ -89,12 +93,12 @@ fn header(app: &mut App, ui: &mut egui::Ui) {
     // A payload-less build says so before the user picks anything, rather than
     // failing at the moment it would have written a file.
     if let Some(defect) = payload::defect() {
-        ui.colored_label(BAD, defect);
+        widgets::bad(ui, defect);
         ui.add_space(4.0);
     }
     if let Some(error) = app.error.clone() {
         ui.horizontal_top(|ui| {
-            ui.colored_label(BAD, error);
+            widgets::bad(ui, error);
             if ui.small_button("Dismiss").clicked() {
                 app.error = None;
             }
@@ -136,11 +140,11 @@ fn subtitle(app: &App) -> Option<&'static str> {
 fn footer(app: &mut App, ctx: &egui::Context, ui: &mut egui::Ui) {
     ui.add_space(6.0);
     ui.horizontal(|ui| {
-        if let Some(back) = back_target(app)
+        if let Some(back) = backTarget(app)
             && ui.button("← Back").clicked()
         {
             app.error = None;
-            app.screen = back;
+            app.goto(back);
         }
 
         ui.with_layout(
@@ -158,12 +162,12 @@ fn footer(app: &mut App, ctx: &egui::Context, ui: &mut egui::Ui) {
                     }
                     Ok(_) => {
                         if ui.button("Review").clicked() {
-                            app.screen = Screen::Review;
+                            app.goto(Screen::Review);
                         }
                     }
                     Err(problem) => {
                         ui.add_enabled(false, egui::Button::new("Review"));
-                        ui.colored_label(WARN, problem);
+                        widgets::warn(ui, problem);
                     }
                 },
                 Screen::Review => {
@@ -213,18 +217,6 @@ fn footer(app: &mut App, ctx: &egui::Context, ui: &mut egui::Ui) {
     ui.add_space(6.0);
 }
 
-fn back_target(app: &App) -> Option<Screen> {
-    Some(match app.screen {
-        // Nowhere to go back to, or nowhere it would be safe to.
-        Screen::Home | Screen::Working | Screen::Done => return None,
-        Screen::Volume | Screen::Listener => Screen::Home,
-        // Both modes go back to the drive picker now. Create used to land on the
-        // key screen on its way through.
-        Screen::Games => Screen::Volume,
-        Screen::Review => Screen::Games,
-    })
-}
-
 // ── Screens ──────────────────────────────────────────────────────────────
 
 fn home(app: &mut App, ui: &mut egui::Ui) {
@@ -240,7 +232,7 @@ fn home(app: &mut App, ui: &mut egui::Ui) {
             .clicked()
         {
             app.refreshVolumes();
-            app.screen = Screen::Volume;
+            app.goto(Screen::Volume);
         }
         ui.label("Write the launcher, your games and their covers onto a drive.");
     });
@@ -252,14 +244,14 @@ fn home(app: &mut App, ui: &mut egui::Ui) {
             .clicked()
         {
             app.refreshListeners();
-            app.screen = Screen::Listener;
+            app.goto(Screen::Listener);
         }
         ui.vertical(|ui| {
             ui.label("Install the listener, so plugging a cartridge in starts it.");
             match app.listener_installs.len() {
-                0 => ui.colored_label(WARN, "Not installed on this PC yet."),
-                _ => ui.colored_label(
-                    GOOD,
+                0 => widgets::warn(ui, "Not installed on this PC yet."),
+                _ => widgets::ok(
+                    ui,
                     format!(
                         "Installed: {}",
                         app.listener_installs
@@ -277,10 +269,10 @@ fn home(app: &mut App, ui: &mut egui::Ui) {
 /// The drive picker. Every row shown can be picked — `volume::list()` has
 /// already dropped the drive Windows is on and every internal disk. A line
 /// under the list says once why a drive might be missing.
-fn volumeScreen(app: &mut App, ui: &mut egui::Ui) {
+fn volumeScreen(app: &mut App, ctx: &egui::Context, ui: &mut egui::Ui) {
     if app.volumes.is_empty() {
-        ui.colored_label(
-            WARN,
+        widgets::warn(
+            ui,
             "No external drive found. Plug in a USB stick or drive, then press Rescan drives.",
         );
     }
@@ -303,7 +295,7 @@ fn volumeScreen(app: &mut App, ui: &mut egui::Ui) {
             ui.vertical(|ui| {
                 ui.label(volume.summary());
                 if volume.is_cartridge {
-                    ui.colored_label(GOOD, "Already a cartridge — opens for editing.");
+                    widgets::ok(ui, "Already a cartridge — opens for editing.");
                 } else {
                     ui.label(egui::RichText::new(format!("{} drive.", volume.bus)).weak());
                 }
@@ -312,7 +304,7 @@ fn volumeScreen(app: &mut App, ui: &mut egui::Ui) {
         ui.add_space(4.0);
     }
     if let Some(index) = chosen {
-        app.chooseVolume(index);
+        app.chooseVolume(ctx, index);
     }
 }
 
@@ -320,24 +312,24 @@ fn review(app: &mut App, ui: &mut egui::Ui) {
     let plan = match app.plan() {
         Ok(plan) => plan,
         Err(problem) => {
-            ui.colored_label(BAD, problem);
+            widgets::bad(ui, problem);
             return;
         }
     };
 
-    ui.label(egui::RichText::new("On this drive").strong());
+    widgets::heading(ui, "On this drive");
     ui.label(app.volume().map(|v| v.summary()).unwrap_or_default());
     ui.add_space(10.0);
 
     if let Some(new_name) = &plan.label {
         let was = app.volume().map(|v| v.label.as_str()).unwrap_or_default();
-        ui.label(egui::RichText::new("Rename").strong());
+        widgets::heading(ui, "Rename");
         ui.label(format!("  {} → {}", quoted(was), quoted(new_name)));
         ui.add_space(10.0);
     }
 
     if !plan.remove.is_empty() {
-        ui.label(egui::RichText::new("Remove").strong());
+        widgets::heading(ui, "Remove");
         for entry in &plan.remove {
             ui.label(format!("  − {} ({})", entry.name, entry.exe));
         }
@@ -345,7 +337,7 @@ fn review(app: &mut App, ui: &mut egui::Ui) {
     }
 
     if !plan.add.is_empty() {
-        ui.label(egui::RichText::new("Copy on").strong());
+        widgets::heading(ui, "Copy on");
         for game in &plan.add {
             ui.label(format!(
                 "  + {} — {} → games/{}/",
@@ -358,7 +350,7 @@ fn review(app: &mut App, ui: &mut egui::Ui) {
     }
 
     if !plan.edit.is_empty() {
-        ui.label(egui::RichText::new("Change").strong());
+        widgets::heading(ui, "Change");
         for game in &plan.edit {
             ui.label(format!("  ~ {} — {}", game.name, game.changes.join(", ")));
         }
@@ -379,14 +371,14 @@ fn review(app: &mut App, ui: &mut egui::Ui) {
         })
         .collect();
     if !untouched.is_empty() {
-        ui.label(egui::RichText::new("Already there, untouched").strong());
+        widgets::heading(ui, "Already there, untouched");
         for entry in untouched {
             ui.label(format!("  · {}", entry.name));
         }
         ui.add_space(10.0);
     }
 
-    ui.label(egui::RichText::new("Also written").strong());
+    widgets::heading(ui, "Also written");
     ui.label("  launcher.exe, catalog.json");
     ui.label(
         egui::RichText::new(
@@ -407,15 +399,15 @@ fn review(app: &mut App, ui: &mut egui::Ui) {
         humanBytes(free)
     ));
     match app.spaceShortfall(&plan) {
-        Some(short) => ui.colored_label(
-            BAD,
+        Some(short) => widgets::bad(
+            ui,
             format!(
                 "That is {} short, counting {} of headroom. Remove a game or use a bigger drive.",
                 humanBytes(short),
                 humanBytes(crate::constants::FREE_SPACE_SLACK)
             ),
         ),
-        None => ui.colored_label(GOOD, "It fits."),
+        None => widgets::ok(ui, "It fits."),
     };
 }
 
@@ -431,7 +423,7 @@ fn quoted(name: &str) -> String {
 
 fn working(app: &mut App, ui: &mut egui::Ui) {
     let Some(job) = &app.job else { return };
-    ui.label(egui::RichText::new(&job.title).strong());
+    widgets::heading(ui, &job.title);
     ui.add_space(8.0);
 
     // Fixed regardless of what's shown on the right, so neither bar shifts
@@ -498,14 +490,14 @@ fn truncateFileLabel(path: &str) -> String {
 fn done(app: &mut App, ui: &mut egui::Ui) {
     match &app.outcome {
         Some(Ok(lines)) => {
-            ui.colored_label(GOOD, egui::RichText::new("Finished.").strong());
+            widgets::ok(ui, egui::RichText::new("Finished.").strong());
             ui.add_space(8.0);
             for line in lines {
                 ui.label(format!("• {line}"));
             }
         }
-        Some(Err(problem)) if problem == "cancelled" => {
-            ui.colored_label(WARN, egui::RichText::new("Cancelled.").strong());
+        Some(Err(Failure::Cancelled)) => {
+            widgets::warn(ui, egui::RichText::new("Cancelled.").strong());
             ui.add_space(8.0);
             ui.label(
                 "The games that finished are on the cartridge and its catalog lists them. \
@@ -522,8 +514,8 @@ fn done(app: &mut App, ui: &mut egui::Ui) {
                 );
             }
         }
-        Some(Err(problem)) => {
-            ui.colored_label(BAD, egui::RichText::new("It didn't work.").strong());
+        Some(Err(Failure::Message(problem))) => {
+            widgets::bad(ui, egui::RichText::new("It didn't work.").strong());
             ui.add_space(8.0);
             ui.label(problem);
             if app.retryable {

@@ -15,12 +15,14 @@ sigblock = { path = "../sigblock" }
 # Off unless `catalog` is on. Same version the two crates that will enable it
 # already link.
 serde = { version = "1.0.229", features = ["derive"], optional = true }
+serde_json = { version = "1.0.151", optional = true }
 
-# `cartridge::Entry` is the only thing here that needs serde, and only the
-# launcher and the installer ever read catalog.json. Off by default is what
-# keeps the listener and the keeper from linking serde at all.
+# `cartridge::Entry` and `catalog::{read, write}` are the only things here that
+# need serde, and only the launcher and the installer ever touch catalog.json.
+# Off by default is what keeps the listener and the keeper from linking serde
+# at all.
 [features]
-catalog = ["dep:serde"]
+catalog = ["dep:serde", "dep:serde_json"]
 
 # src/reg.rs and src/win32.rs. Same crate and version the three binaries
 # already link, so this adds an edge to the graph rather than a dependency to
@@ -45,11 +47,9 @@ windows-sys = { version = "0.61.2", features = [
     "Win32_UI_WindowsAndMessaging",
 ] }
 
-# The test harness every crate's tests/ folder runs on, plus the crate that
-# writes catalog.json, so tests/catalog.rs pins the real writer rather than a
-# copy of it. Dev-only, and the reason these edges are allowed to point back at
-# common: cargo excludes dev-dependencies from the cycle it would otherwise
-# refuse. Only one of the two catalog crates can be here — see tests/catalog.rs.
+# The test harness every crate's tests/ folder runs on. A self-dependency
+# turns `catalog` on for this crate's own tests without making it a default
+# feature real dependents would inherit — see tests/catalog.rs.
 [dev-dependencies]
 testkit = { path = "../testkit" }
-installer = { path = "../installer" }
+common = { path = ".", features = ["catalog"] }

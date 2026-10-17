@@ -7,7 +7,7 @@ to end on real media. What is left is the Linux target.
 
 - [ ] Theme screen: edit the launcher's `config.toml` from the wizard, with a live preview.
 - [ ] Launch options per game, in Steam's syntax — extra arguments and `%command%`.
-- [ ] Transfer speed and estimated time left on the working screen.
+- [ ] Transfer speed on the working screen. The time-left half is built — see below.
 - [ ] A button that checks GitHub releases for a newer installer, and the releases to check against.
 - [ ] Detect whether a game can track achievements when it is added, and record it in the catalog.
 - [ ] Linux target: `/opt` or `~/.local/share` instead of Program Files, a **udev rule**
@@ -33,7 +33,7 @@ the point is that a number moves and the picture moves with it — not pixel fid
 means writing them twice. The dropdown sets the key; the preview paints `primary_color` flat behind
 the covers and says the effect is not shown.
 
-Writing it: [`src/cartridge.rs`](src/cartridge.rs) currently copies `payload::LAUNCHER_CONFIG`
+Writing it: [`src/cartridge.rs`](src/cartridge.rs) currently copies `constants::LAUNCHER_CONFIG`
 verbatim and only when the file is absent, deliberately — the config belongs to whoever owns the
 cartridge. This screen has to serialize the edited values instead, keep the comments in the shipped
 file, and still refuse to clobber an existing `config.toml` without the user saying so. Editing an
@@ -53,9 +53,10 @@ syntax:
 - Steam's Linux-only `VAR=value %command%` prefix form is not supported. Say so in the field's hint
   rather than accepting it and dropping it.
 
-Stored as an optional `args` string on `Entry` in [`src/catalog.rs`](src/catalog.rs), written only
-when it is non-empty so an untouched cartridge's `catalog.json` is unchanged. Field name and type
-match the launcher's `Game`, the same hard contract the existing fields are under.
+Stored as an optional `args` string on `Entry` in
+[`../common/src/cartridge.rs`](../common/src/cartridge.rs), written only when it is non-empty so an
+untouched cartridge's `catalog.json` is unchanged. `Entry` is shared by both crates now, so the
+field lands on the launcher's side in the same edit.
 
 The launcher half is the real work: [`../launcher/src/launch.rs`](../launcher/src/launch.rs) builds
 `Command::new(&exe)` with no arguments at all today. It has to parse the string, and — because
@@ -65,21 +66,22 @@ the machine. Not listed in [`../launcher/TODO.md`](../launcher/TODO.md) yet.
 
 ### Transfer speed and time left
 
-`Progress` in [`src/cartridge.rs`](src/cartridge.rs) already carries `done` and `total`; the working
-screen shows only the fraction. Add bytes per second and an estimate of the time remaining.
+**Time left is done.** `estimateEta` in [`src/work.rs`](src/work.rs) smooths the rate with an
+exponential moving average (`ETA_SMOOTHING`) and shows nothing until `ETA_WARMUP` and
+`ETA_MIN_FRACTION` are both past, so the figure never swings at the start. `Job.eta` carries it and
+`etaText` formats it. `poll` drains once per frame, not once per chunk.
 
-Compute it from a rolling window, not from the whole run — copying a hundred small files and copying
-one large one differ by an order of magnitude, and a since-the-start average hides the change. The
-estimate is `(total - done) / rate` and it will be wrong at the start; showing nothing until the
-first window fills is better than showing a number that swings.
+**Bytes per second is not.** Add it beside the estimate, off the same smoothed rate.
 
-The `report` closure is called once per chunk, which is far more often than a display should
-change. Sample on a timer instead — recompute the shown figures a few times a second and leave them
-alone in between, or the text is unreadable.
+`Progress` in [`src/cartridge.rs`](src/cartridge.rs) carries `done`, `moved` and `total` — the rate
+must come from `moved`, never `done`. A resumed transfer counts skipped bytes into `done` without
+writing them, and reading fifty gigabytes off a drive that has written nothing would report an
+absurd speed. Note there are two unrelated `Progress` types now: this one, and the resume ledger's
+in [`src/progress.rs`](src/progress.rs).
 
 ## Updates from GitHub releases
 
-`updateLauncher` and `updateKeeper` in [`src/app.rs`](src/app.rs) refresh a cartridge from the
+`updateLauncher` and `updateKeeper` in [`src/jobs.rs`](src/jobs.rs) refresh a cartridge from the
 binaries embedded here. What is missing is upstream: knowing a newer installer exists. This is the
 only place the installer touches the network, and only on the button.
 
@@ -87,8 +89,9 @@ only place the installer touches the network, and only on the button.
       left is tagging and uploading the artifacts.
 - [ ] A "Check for updates" button beside the existing two in [`src/ui/games.rs`](src/ui/games.rs).
 - [ ] Compare the latest tag against [`src/version.rs`](src/version.rs).
-- [ ] Verify a download against `keys/romzeta.pub` before offering to run it — the check
-      `xtask verify` does. An unsigned one is not offered.
+- [ ] Verify a download against the release public key before offering to run it — the check
+      `xtask verify` does. An unsigned one is not offered. Note `keys/` holds only `dev.pub`
+      today; the release key has to exist before this can be built.
 - [ ] Decide whether it replaces itself or just opens the release page.
 
 ## Achievements
@@ -118,8 +121,10 @@ can read this" beats a card that shows zero unlocked forever.
 - [ ] A marker list in [`src/constants.rs`](src/constants.rs), the four rows above. Filenames, not
       libraries — a new marker is a line in the list.
 - [ ] Look for one beside the exe during `detect::scan` in [`src/detect.rs`](src/detect.rs).
-- [ ] `source` and `tracks_achievements` on `Entry` in [`src/catalog.rs`](src/catalog.rs), written
-      from that check. `#[serde(default, skip_serializing_if = ...)]`, the shape `steam` already uses.
+- [ ] `source` and `tracks_achievements` on `Entry` in
+      [`../common/src/cartridge.rs`](../common/src/cartridge.rs), written from that check.
+      `#[serde(default, skip_serializing_if = ...)]`, the shape `steam` already uses. `Entry` moved
+      to `common` behind the `catalog` feature, so this is a `common` edit that both crates see.
 - [ ] **"Track achievements on the cartridge"** in [`src/ui/games.rs`](src/ui/games.rs) — pre-ticked
       when a marker matched, unticked and disabled when none did, with the detected source named
       underneath so the player knows why. *A checkbox, superseding the label this section used to
@@ -145,9 +150,11 @@ implementation. Steam not running is a plain line in the summary, not a failed w
 `<steam>/userdata/<accountid>/config/localconfig.vdf` under
 `Software / Valve / Steam / apps / <appid> / Playtime`, in **minutes**.
 [`src/steam.rs`](src/steam.rs) already holds the KeyValues line reader this needs — the one
-`manifest` and `quotedPair` serve for `.acf` files. `<steam>` and `<accountid>` come from
-`common::steam`; `ActiveUser` under Steam's `ActiveProcess` key *is* the 32-bit account id, which is
-the folder name, and the launcher already reads it.
+`manifest` and `quotedPair` serve for `.acf` files. `<steam>` and `<accountid>` are meant to come
+from `common::steam`, which does not exist yet — see
+[`../keeper/TODO.md`](../keeper/TODO.md#sync-to-steam). `ActiveUser` under Steam's `ActiveProcess`
+key *is* the 32-bit account id, which is the folder name, and the launcher already reads it
+inline in [`../launcher/src/steam.rs`](../launcher/src/steam.rs).
 
 - [ ] Run the seed sync per game, after the copy and the shim, inside the existing work/progress
       reporting rather than beside it.
@@ -181,12 +188,14 @@ The five layers and what they each catch are described in
 **Why `2.x.y`:** the launcher and listener grow a shared IPC protocol, and the listener refuses to
 run a launcher whose `x` differs. See `project_version` in the workspace `Cargo.toml`.
 
-- [ ] 1. `xtask manifest` — fetch, trim and compress the Ludusavi manifest.
+- [ ] 1. An `xtask` subcommand to fetch, trim and compress the Ludusavi manifest. **The name
+         `manifest` is taken** — `xtask/src/manifest.rs` is the Cargo/version-contract reader.
+         Pick another before building this.
 - [ ] 2. Embed it, match each game, write the `save` blocks into `catalog.json`.
 - [ ] 3. `save/` in the cartridge layout, and the signed `hook.dll` beside the launcher.
 - [ ] 4. The deep-mode checkbox, and the autostart branch behind it.
 
-### 1. `xtask manifest`
+### 1. The Ludusavi manifest subcommand
 
 `cargo run -p xtask -- manifest`: fetch the upstream manifest, keep `files`, `registry` and
 `installDir`, and write it back out as gzipped JSON for the installer to embed. It is 16.7 MB raw

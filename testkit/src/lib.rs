@@ -24,11 +24,9 @@ use std::sync::OnceLock;
 
 pub use paths::{Scratch, appLogPath};
 
-/// The crate whose tests are running, and the widest name its report allows.
-/// Both are the caller's to know: `CARGO_MANIFEST_DIR` inside this crate would
-/// point here, not at them.
+/// The crate whose tests are running. The caller's to know: `CARGO_MANIFEST_DIR`
+/// inside this crate would point here, not at them.
 pub(crate) static CRATE_DIR: OnceLock<String> = OnceLock::new();
-pub(crate) static LONGEST_TEST_NAME: OnceLock<String> = OnceLock::new();
 
 /// Which test binary is running, so its table can be named after it.
 pub(crate) static SUITE: OnceLock<String> = OnceLock::new();
@@ -59,9 +57,8 @@ pub fn verdict(result: impl Into<String>, expected: impl Into<String>) -> Verdic
 ///
 /// A panic inside the body is caught, recorded and re-raised, so a test that
 /// dies in its own setup still leaves an entry rather than a hole.
-pub fn runTest<F: FnOnce() -> Verdict>(crate_dir: &str, longest: &str, body: F) {
+pub fn runTest<F: FnOnce() -> Verdict>(crate_dir: &str, body: F) {
     let _ = CRATE_DIR.set(crate_dir.to_owned());
-    let _ = LONGEST_TEST_NAME.set(longest.to_owned());
 
     let (suite, test) = namesOf::<F>();
     let _ = SUITE.set(suite);
@@ -147,4 +144,23 @@ impl Checks {
             None => verdict(expected.clone(), expected),
         }
     }
+}
+
+// ========== The Per-Crate Harness ==========
+
+/// Every crate's `tests/common/mod.rs` in one line: the re-export block its
+/// tests import from, and a `runTest` wrapper that names the calling crate.
+///
+/// A macro rather than a function for that wrapper: `env!("CARGO_MANIFEST_DIR")`
+/// has to expand at the *call site* to name the calling crate, not testkit's
+/// own directory, and only a macro gets expanded there.
+#[macro_export]
+macro_rules! harness {
+    () => {
+        pub use $crate::{Checks, Scratch, Verdict, appLogPath, checks, verdict};
+
+        pub fn runTest<F: FnOnce() -> $crate::Verdict>(body: F) {
+            $crate::runTest(env!("CARGO_MANIFEST_DIR"), body)
+        }
+    };
 }

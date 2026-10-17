@@ -7,18 +7,9 @@
 #![allow(non_snake_case)] // camelCase functions
 
 // ########## EMBEDDING VERSION INFO ##########
+
+include!("../build_support/embed_resources.rs");
+
 fn main() {
-    embedResources();
+    embedResources("Romzeta Keeper", None);
 }
-
-#[cfg(windows)]
-fn embedResources() {
-    let mut res = winres::WindowsResource::new();
-    res.set("FileDescription", "Romzeta Keeper");
-    res.set("ProductName", "Romzeta");
-    res.compile()
-        .expect("compile Windows resources (version info)");
-}
-
-#[cfg(not(windows))]
-fn embedResources() {}

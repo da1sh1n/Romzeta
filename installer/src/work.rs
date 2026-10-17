@@ -20,13 +20,13 @@ use std::sync::{Arc, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use crate::cartridge::Progress;
+use crate::cartridge::{Failure, Progress};
 use crate::constants::{ETA_MIN_FRACTION, ETA_SMOOTHING, ETA_WARMUP};
 use crate::detect;
 
 enum Update {
     Progress(Progress),
-    Done(Result<Vec<String>, String>),
+    Done(Result<Vec<String>, Failure>),
 }
 
 /// `remaining` in words — a countdown clock invites checking it against a
@@ -56,7 +56,7 @@ pub struct Job {
     /// 0..=1, or `None` before the first progress arrives.
     pub fraction: Option<f32>,
     /// `Some` once it has finished, whether it worked or not.
-    pub outcome: Option<Result<Vec<String>, String>>,
+    pub outcome: Option<Result<Vec<String>, Failure>>,
     /// Whether a Cancel button is worth offering. False for the jobs that are
     /// over in a moment — a cancel that can only land after the work is done is
     /// a button that lies.
@@ -88,7 +88,7 @@ impl Job {
     /// long-running operation in this program shaped the same way.
     pub fn spawn<F>(ctx: &egui::Context, title: impl Into<String>, task: F) -> Job
     where
-        F: FnOnce(&AtomicBool, &mut dyn FnMut(Progress)) -> Result<Vec<String>, String>
+        F: FnOnce(&AtomicBool, &mut dyn FnMut(Progress)) -> Result<Vec<String>, Failure>
             + Send
             + 'static,
     {
@@ -157,7 +157,9 @@ impl Job {
                 // Disconnected without a result means the worker panicked. Say
                 // so rather than showing a progress bar that never moves again.
                 Err(TryRecvError::Disconnected) if self.outcome.is_none() => {
-                    self.outcome = Some(Err("The installer's worker stopped unexpectedly.".into()));
+                    self.outcome = Some(Err(Failure::Message(
+                        "The installer's worker stopped unexpectedly.".into(),
+                    )));
                     return;
                 }
                 Err(_) => return,

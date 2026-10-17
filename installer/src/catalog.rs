@@ -10,7 +10,6 @@
 
 // ########## CATALOG.JSON ##########
 
-use std::fs;
 use std::path::{Component, Path};
 
 use common::cartridge as contract;
@@ -20,31 +19,16 @@ use common::cartridge as contract;
 /// resolving for callers outside this block's remit.
 pub use contract::Entry;
 
-/// Reads an existing cartridge's catalog.
-///
-/// A missing file is an empty list, not an error: a volume can carry a
-/// `.cartridge` marker and no catalog yet, and edit mode should let you add the
-/// first game rather than refusing to open. A file that is *there* but unparsable
-/// does fail, because overwriting it would throw away a list we couldn't read.
+/// The wizard must refuse to overwrite a catalog it could not read, so the
+/// parse error surfaces here rather than being swallowed.
 pub fn read(root: &Path) -> Result<Vec<Entry>, String> {
-    let path = root.join(contract::CATALOG_FILE);
-    let json = match fs::read_to_string(&path) {
-        Ok(json) => json,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(e) => return Err(format!("{} could not be read: {e}", path.display())),
-    };
-    if json.trim().is_empty() {
-        return Ok(Vec::new());
-    }
-    serde_json::from_str(&json)
-        .map_err(|e| format!("{} is not a valid catalog: {e}", path.display()))
+    common::catalog::read(root).map_err(|damage| damage.to_string())
 }
 
-/// Writes the catalog, pretty-printed — it is a file people open and edit by
-/// hand on a cartridge that is already made.
+/// Pretty-printed, trailing newline: the same file a finished cartridge is
+/// hand-edited by.
 pub fn write(root: &Path, entries: &[Entry]) -> std::io::Result<()> {
-    let json = serde_json::to_string_pretty(entries).expect("catalog entries always serialize");
-    fs::write(root.join(contract::CATALOG_FILE), json + "\n")
+    common::catalog::write(root, entries)
 }
 
 /// `games/<slug>/<exe>` for the catalog's `exe` field.

@@ -14,14 +14,14 @@ export const setVar = (name, value) => root_style.setProperty(name, value);
 
 // Duplicated from Rust and MUST stay in step: window::size picks the window
 // from these two before this page loads. See src/constants.rs.
-export const PAD = num(ui.borderGap, 56);
-export const GAP = num(ui.imageGap, 32);
+export const PAD = ui.borderGap;
+export const GAP = ui.imageGap;
 
 export const MOVE_MS = 350;
 export const OUTRO_MS = 320;
 // A failure that comes back in milliseconds would otherwise flash and vanish,
 // reading as a glitch rather than as an attempt that was made.
-export const MIN_LOADING_MS = num(ui.minLoadingAfterFail, 1000);
+export const MIN_LOADING_MS = ui.minLoadingAfterFail;
 export const EDGE_ZONE = 60;
 export const EDGE_SPEED = 14;
 export const TRACK_GAP = 18;

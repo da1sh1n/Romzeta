@@ -42,7 +42,7 @@ use crate::ui::UserEvent;
 struct State {
     proxy: tao::event_loop::EventLoopProxy<UserEvent>,
     tray: Tray,
-    iconPresent: bool,
+    icon_present: bool,
 }
 
 thread_local! {
@@ -67,7 +67,7 @@ pub fn init(proxy: tao::event_loop::EventLoopProxy<UserEvent>) -> bool {
         *state.borrow_mut() = Some(State {
             proxy,
             tray: Tray::new(hwnd),
-            iconPresent: false,
+            icon_present: false,
         })
     });
     true
@@ -108,11 +108,11 @@ unsafe extern "system" fn wndProc(
 /// either way not fatal, see the call site in `ui.rs`.
 pub fn show() -> bool {
     withState(|state| {
-        if state.iconPresent {
+        if state.icon_present {
             return true;
         }
         let added = state.tray.add(TrayIcon::System, "Romzeta");
-        state.iconPresent = added;
+        state.icon_present = added;
         added
     })
     .unwrap_or(false)
@@ -122,11 +122,11 @@ pub fn show() -> bool {
 /// it belongs to is gone (restored, or the process exiting).
 pub fn remove() {
     withState(|state| {
-        if !state.iconPresent {
+        if !state.icon_present {
             return;
         }
         state.tray.remove();
-        state.iconPresent = false;
+        state.icon_present = false;
     });
 }
 

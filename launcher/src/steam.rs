@@ -23,7 +23,8 @@ use std::time::Instant;
 use common::reg::{self, Root::CurrentUser as HKCU, Root::LocalMachine as HKLM};
 
 #[cfg(windows)]
-use crate::constants::{ACTIVE_KEY, LOG_FILE, MACHINE_KEYS, STEAM_POLL, STEAM_WAIT, USER_KEY};
+use crate::constants::{ACTIVE_KEY, MACHINE_KEYS, STEAM_POLL, STEAM_WAIT, USER_KEY};
+use crate::game_output::Log;
 
 /// Starts Steam silently and blocks until it is ready to answer a game, or
 /// returns the one line to put under that game's cover. `Ok(())` also covers
@@ -32,25 +33,21 @@ use crate::constants::{ACTIVE_KEY, LOG_FILE, MACHINE_KEYS, STEAM_POLL, STEAM_WAI
 /// Call on a worker thread: the wait runs to [`STEAM_WAIT`].
 #[cfg(windows)]
 pub fn ensureRunning(base: &Path) -> Result<(), String> {
+    let log = Log::open(base);
+
     if isReady() {
-        common::log::appendLine(&base.join(LOG_FILE), "steam is already up");
+        log.line("steam is already up");
         return Ok(());
     }
 
     let Some(exe) = steamExe() else {
-        common::log::appendLine(
-            &base.join(LOG_FILE),
-            "FAILED steam: no SteamExe or InstallPath in the registry",
-        );
+        log.line("FAILED steam: no SteamExe or InstallPath in the registry");
         return Err("Failed to start — Steam isn't installed".to_string());
     };
 
     // `-silent` is the whole point: Steam goes to the tray and never puts a
     // window in front of the launcher.
-    common::log::appendLine(
-        &base.join(LOG_FILE),
-        &format!("starting steam silently ({})", exe.display()),
-    );
+    log.line(&format!("starting steam silently ({})", exe.display()));
     let mut command = Command::new(&exe);
     command
         .arg("-silent")
@@ -64,7 +61,7 @@ pub fn ensureRunning(base: &Path) -> Result<(), String> {
         // whether the client came up — `isReady` is the only answer.
         Ok(child) => drop(child),
         Err(e) => {
-            common::log::appendLine(&base.join(LOG_FILE), &format!("FAILED steam: {e}"));
+            log.line(&format!("FAILED steam: {e}"));
             return Err("Failed to start — Steam would not start".to_string());
         }
     }
@@ -72,14 +69,11 @@ pub fn ensureRunning(base: &Path) -> Result<(), String> {
     let deadline = Instant::now() + STEAM_WAIT;
     loop {
         if isReady() {
-            common::log::appendLine(&base.join(LOG_FILE), "steam is up");
+            log.line("steam is up");
             return Ok(());
         }
         if Instant::now() >= deadline {
-            common::log::appendLine(
-                &base.join(LOG_FILE),
-                "FAILED steam: still not ready after the wait",
-            );
+            log.line("FAILED steam: still not ready after the wait");
             return Err("Failed to start — Steam didn't finish starting".to_string());
         }
         thread::sleep(STEAM_POLL);
@@ -91,10 +85,7 @@ pub fn ensureRunning(base: &Path) -> Result<(), String> {
 /// lets the player see why.
 #[cfg(not(windows))]
 pub fn ensureRunning(base: &Path) -> Result<(), String> {
-    common::log::appendLine(
-        &base.join(LOG_FILE),
-        "FAILED steam: only supported on Windows",
-    );
+    Log::open(base).line("FAILED steam: only supported on Windows");
     Err("Failed to start — Steam support needs Windows".to_string())
 }
 

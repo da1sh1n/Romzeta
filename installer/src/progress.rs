@@ -8,9 +8,11 @@
 //! folder on the cartridge. A run cut short by the drive dropping off the bus
 //! resumes from it instead of copying the game again from nothing.
 //!
-//! A line counts as committed only once its newline is on the drive, and the
-//! file it names is synced before that line is appended — a ledger more durable
-//! than its data would have a resume skip a broken file.
+//! The file a line names is synced to the drive before that line is appended,
+//! so the ledger can never claim a file that isn't really there. The line
+//! itself is not synced on every append — only `prepare`'s header is — so a
+//! crash can still drop a line whose file already landed whole; the failure
+//! is a safe one, since a resume then simply copies that file again.
 //!
 //! It stays in the folder after the copy finishes. The resume is then a property
 //! of the cartridge and not of the wizard's session: the installer can be closed,
@@ -21,6 +23,8 @@ use std::collections::HashSet;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+
+use common::cartridge::{GAMES_DIR, IMAGES_DIR, LEGACY_IMAGES_DIR};
 
 use crate::constants::LEDGER_SEPARATOR;
 
@@ -85,6 +89,81 @@ pub fn transferred(
     )))
 }
 
+/// Bytes the ledger's committed files already occupy on the drive — what a
+/// resumed copy of this game does not have to move again. `0` for a game that
+/// has never started, which is the ordinary case and leaves a fresh add's
+/// space estimate untouched.
+pub fn transferredBytes(game_dir: &Path, ledger: &str) -> u64 {
+    let Ok(Some((_, committed))) = transferred(game_dir, ledger) else {
+        return 0;
+    };
+    committed
+        .iter()
+        .filter_map(|line| fs::metadata(game_dir.join(line)).ok())
+        .map(|meta| meta.len())
+        .sum()
+}
+
+/// A `games/<id>/` folder with a ledger the catalog does not name — a copy an
+/// earlier run started and never finished. `App::chooseVolume` uses this to
+/// offer resuming it instead of leaving it to rot on the drive.
+pub struct Orphan {
+    pub game_id: String,
+    /// The folder the interrupted copy was reading from, when it can still be
+    /// found there. `None` means the ledger names a source that has since
+    /// moved or vanished — nothing to resume from without the user relinking.
+    pub source: Option<PathBuf>,
+    /// The cover already on the cartridge for this game, if the run got far
+    /// enough to write one before the folder copy itself was interrupted —
+    /// covers go on before any game folder (see `cartridge::apply`), so a
+    /// resumed draft points its cover picker here instead of asking the user
+    /// to choose one again.
+    pub cover: Option<PathBuf>,
+}
+
+/// Every `games/` subfolder not already named by the catalog, with whatever its
+/// ledger remembers about where it came from. `taken` is every game_id the
+/// catalog already accounts for, so a game that finished copying (and so has a
+/// stale ledger beside it) is not reported as unfinished.
+pub fn orphans(root: &Path, ledger: &str, taken: &HashSet<String>) -> Vec<Orphan> {
+    let Ok(entries) = fs::read_dir(root.join(GAMES_DIR)) else {
+        return Vec::new();
+    };
+    entries
+        .flatten()
+        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
+        .filter_map(|entry| {
+            let game_id = entry.file_name().to_string_lossy().to_string();
+            if taken.contains(&game_id) {
+                return None;
+            }
+            let (source, _) = transferred(&entry.path(), ledger).ok().flatten()?;
+            let source = source.is_dir().then_some(source);
+            let cover = existingCover(root, &game_id);
+            Some(Orphan {
+                game_id,
+                source,
+                cover,
+            })
+        })
+        .collect()
+}
+
+/// Whatever file already sits in [`IMAGES_DIR`] or [`LEGACY_IMAGES_DIR`] for
+/// `game_id`, regardless of its extension — the one place [`orphans`] looks
+/// for a cover a cut-short run already wrote. Both folders, on the same terms
+/// as `contract::imageFile`: which one a cover landed in is a property of the
+/// cartridge it was written to, not of this code.
+fn existingCover(root: &Path, game_id: &str) -> Option<PathBuf> {
+    [IMAGES_DIR, LEGACY_IMAGES_DIR].into_iter().find_map(|dir| {
+        fs::read_dir(root.join(dir))
+            .ok()?
+            .flatten()
+            .map(|entry| entry.path())
+            .find(|path| path.file_stem().and_then(|s| s.to_str()) == Some(game_id))
+    })
+}
+
 // ========== One Game's Ledger ==========
 
 pub struct Progress {
@@ -120,6 +199,13 @@ impl Progress {
             // against this source, and this run is going to write that folder
             // either way, so it goes rather than being copied over.
             Some(_) => fs::remove_dir_all(game_dir)
+                .map_err(|e| format!("Failed to clear {}: {}", game_dir.display(), e))?,
+            // A folder can exist here with no ledger at all: debris from before
+            // this ledger existed, or one put there by hand. Indistinguishable
+            // from the case above — there is nothing to resume from it either —
+            // so it is cleared the same way, rather than this run's files
+            // landing in among whatever is already there.
+            None if game_dir.exists() => fs::remove_dir_all(game_dir)
                 .map_err(|e| format!("Failed to clear {}: {}", game_dir.display(), e))?,
             None => {}
         }

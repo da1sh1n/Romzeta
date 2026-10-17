@@ -19,8 +19,9 @@ Nothing open.
 
 - [ ] A cartridge holding a single game launches it straight away, with no window at all.
 
-A gallery of one cover is a menu with nothing to choose. [`src/main.rs`](src/main.rs) already has
-the game list's worth of work done by the time it calls `ui::run` — the branch belongs there, after
+A gallery of one cover is a menu with nothing to choose. [`src/main.rs`](src/main.rs) resolves the
+base dir and takes the instance lock, then hands off to `ui::run`, which is where the catalog is
+loaded — so the branch belongs at the top of [`src/ui.rs`](src/ui.rs)'s `run`, after
 `catalog::load`, before the window and the webview are built. The webview is the expensive half of
 startup, so this is also the fastest the launcher can ever start.
 
@@ -36,8 +37,9 @@ double-click should still do nothing rather than start the game twice.
 
 ## Achievement store — check at start
 
-The keeper's store, read beside `catalog::load` in [`src/main.rs`](src/main.rs) before the webview
-is built. Nothing here may delay startup.
+The keeper's store, read beside `catalog::load` in [`src/ui.rs`](src/ui.rs) and handed to
+[`src/page.rs`](src/page.rs)'s `initScript` before the webview is built. Nothing here may delay
+startup.
 
 - [ ] Read each game's `stats.toml` and hand it to the page alongside the catalog payload.
 - [ ] `tracks_achievements` from the catalog says whether a game has a source at all — a game
@@ -51,7 +53,7 @@ is built. Nothing here may delay startup.
 ## Stats card — right click
 
 Right-clicking a cover replaces it with its stats, in the same grid slot so the row never reflows.
-Right-clicking again puts the cover back. [`src/cards.js`](src/cards.js), off the payload the
+Right-clicking again puts the cover back. [`src/ui/cards.js`](src/ui/cards.js), off the payload the
 section above loads.
 
 - [ ] `contextmenu` flips a cover to its stats card and back, in place.
@@ -78,7 +80,8 @@ is the thing being changed anyway.
 
 - [ ] `keeper::spawnSync` beside `keeper::spawn` in [`src/keeper.rs`](src/keeper.rs). Same exe, but
       **waited on** rather than detached — the keepalive spawn is fire-and-forget and this is not.
-- [ ] An IPC message in [`src/ui.rs`](src/ui.rs), off the card.
+- [ ] An IPC message in [`src/ipc.rs`](src/ipc.rs), off the card — a new `Action` arm beside the
+      five already in the table there.
 - [ ] A worker thread: `steam::ensureRunning` first ([`src/steam.rs`](src/steam.rs), up to
       `STEAM_WAIT`), then the spawn. Nothing here may touch the main thread while the page repaints.
 - [ ] Three states through the existing `UserEvent` path — idle, "syncing…", and the one-line
@@ -108,7 +111,7 @@ PCGamingWiki), embedded and resolved by the installer — see [`../installer/TOD
 run a launcher whose `x` differs from its own. That is precisely what `project_version` in the
 workspace `Cargo.toml` gates. The workspace is at `0`; this waits.
 
-- [ ] 1. One shared `gameId()` in `common`, so `save/<game_id>` and `games/<game_id>` cannot drift apart.
+- [x] 1. One shared `gameId()` in `common`, so `save/<game_id>` and `games/<game_id>` cannot drift apart.
 - [ ] 2. Profiles — `profile.rs`, the `active_profile` key, a selector in the gallery.
 - [ ] 3. The `save` block in `catalog.json`: parse it, and validate it as untrusted input.
 - [ ] 4. Layer 1 — junctions: resolve placeholders, create and verify, adopt what is already there.
@@ -119,15 +122,14 @@ workspace `Cargo.toml` gates. The workspace is at `0`; this waits.
 - [ ] 9. The save-layer badge on every cover.
 - [ ] 10. Layer V — the `hook` crate and its injected DLL. Largest; leave it last.
 
-### 1. One shared `gameId()` in `common`
+### 1. One shared `gameId()` in `common` — done
 
-Two of them exist and they disagree: [`../installer/src/catalog.rs`](../installer/src/catalog.rs)
-separates with `_`, [`src/log.rs`](src/log.rs) with `-`. The same game name comes out as two
-different strings. `save/<game_id>/` has to line up with `games/<game_id>/`, which the installer writes,
-so promote the installer's into `common` and have both crates call it.
-
-Leave the log slug alone. `logs/<slug>/` is already on disk with hyphens and renaming it buys
-nothing. Do this first — points 3 through 6 all key their paths off the result.
+`contract::slug` in [`../common/src/cartridge.rs`](../common/src/cartridge.rs) is the one
+implementation, separating with `_`. Both crates call it:
+[`../installer/src/app.rs`](../installer/src/app.rs) when a game is added, and
+[`src/game_output.rs`](src/game_output.rs) when a log folder is opened. So `logs/<slug>/` now
+matches `games/<slug>/` — the old hyphenated log slug is gone with `log.rs`. Points 3 through 6
+key their paths off this.
 
 ### 2. Profiles
 
@@ -147,8 +149,10 @@ Config writes already tolerate a write-protected stick; keep that true here.
 Each entry gains an optional `"save": { "files": [...], "registry": [...] }`. Field names and types
 match what the installer writes, the same hard contract the existing fields already have.
 
-`catalog.json` is untrusted input — [`structure.md`](structure.md) says so and
-[`src/catalog.rs`](src/catalog.rs) already refuses `..` for exactly this reason. Validation here:
+`catalog.json` is untrusted input — [`structure.md`](structure.md) says so, and
+[`src/catalog.rs`](src/catalog.rs) already refuses `..` for exactly this reason by calling
+`contract::isContained` ([`../common/src/cartridge.rs`](../common/src/cartridge.rs), where the
+rule now lives). Validation here:
 only the known placeholders (`<base>`, `<home>`, `<winAppData>`, `<winLocalAppData>`,
 `<winDocuments>`), no `..`, at least two path components below the known folder, and a denylist for
 the `Microsoft` and `Windows` subtrees. Without that last rule a hand-edited catalog could junction
@@ -247,9 +251,9 @@ V is a **prediction** — injection can still be refused at runtime and the run 
 badge says what was intended, not what happened.
 
 The value rides in `payload` in [`src/catalog.rs`](src/catalog.rs), beside the `available` bool it
-already computes per game. Markup goes in the `card-template` in [`src/index.html`](src/index.html),
-gets set in [`src/cards.js`](src/cards.js) next to the existing `available` and `.note` handling,
-and is styled in [`src/style.css`](src/style.css) — `.save-badge`, with the five colours as
+already computes per game. Markup goes in the `card-template` in [`src/ui/index.html`](src/ui/index.html),
+gets set in [`src/ui/cards.js`](src/ui/cards.js) next to the existing `available` and `.note` handling,
+and is styled in [`src/ui/style.css`](src/ui/style.css) — `.save-badge`, with the five colours as
 `--save-layer-0` through `--save-layer-v`. `data-save-layer` ↔ `dataset.saveLayer` is the DOM's own
 casing, the one contract we do not get to name.
 

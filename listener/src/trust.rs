@@ -12,7 +12,6 @@
 
 use std::fmt;
 use std::fs::File;
-use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
 use trust::Anchor;
@@ -93,7 +92,7 @@ impl Refusal {
                 It is genuine, but it is not the program that starts a cartridge."
             ),
         };
-        Some(format!("{reason}"))
+        Some(reason.to_string())
     }
 }
 
@@ -101,23 +100,14 @@ impl Refusal {
 /// held-open file and what its signature says, or why it was refused.
 pub fn verifyLauncher(root: &Path) -> Result<Trusted, Refusal> {
     let path = root.join(LAUNCHER_NAME);
-    if !path.is_file() {
-        return Err(Refusal::NoLauncher);
-    }
-
-    let mut file = openLocked(&path).map_err(|e| Refusal::Unreadable(e.to_string()))?;
-
-    // A seek and sixteen bytes, before the file goes anywhere near memory: the
-    // thing at a volume root named launcher.exe can be any size at all, and an
-    // unsigned one is refused the same way whether or not it was read first.
-    if !sigblock::hasBlock(&mut file).map_err(|e| Refusal::Unreadable(e.to_string()))? {
-        return Err(Refusal::Signature(trust::Refusal::Unsigned));
-    }
-
-    let bytes = readAll(&mut file).map_err(|e| Refusal::Unreadable(e.to_string()))?;
-
-    let attested = trust::attest(&bytes, ANCHORS, trust::constants::LAUNCHER_ROLE)
-        .map_err(Refusal::Signature)?;
+    let (attested, file) =
+        trust::verify::verifyAndHold(&path, ANCHORS, trust::constants::LAUNCHER_ROLE).map_err(
+            |refusal| match refusal {
+                trust::verify::FileRefusal::Missing => Refusal::NoLauncher,
+                trust::verify::FileRefusal::Unreadable(e) => Refusal::Unreadable(e),
+                trust::verify::FileRefusal::Signature(reason) => Refusal::Signature(reason),
+            },
+        )?;
 
     Ok(Trusted {
         path,
@@ -125,45 +115,6 @@ pub fn verifyLauncher(root: &Path) -> Result<Trusted, Refusal> {
         version: attested.version,
         _lock: file,
     })
-}
-
-/// Opens `path` so nothing else can write to or delete it while the handle
-/// lives.
-///
-/// Verifying bytes and then executing a *path* is two different files if
-/// anything can change the disk in between, and the disk was plugged in by a
-/// stranger.
-#[cfg(windows)]
-fn openLocked(path: &Path) -> std::io::Result<File> {
-    // The extension trait that adds `share_mode` to OpenOptions.
-    use std::os::windows::fs::OpenOptionsExt;
-
-    /// `windows_sys::Win32::Storage::FileSystem::FILE_SHARE_READ`, spelled out
-    /// rather than pulling that crate onto a path this file otherwise shares.
-    const FILE_SHARE_READ: u32 = 0x0000_0001;
-
-    // Reads shared, writes and deletes refused: the image loader still needs a
-    // read handle to start the process.
-    std::fs::OpenOptions::new()
-        .read(true)
-        .share_mode(FILE_SHARE_READ)
-        .open(path)
-}
-
-/// Unix has no share modes — an open handle excludes nothing — so this is a
-/// plain open. The handle is still returned and still held, so both builds have
-/// one shape rather than two.
-#[cfg(not(windows))]
-fn openLocked(path: &Path) -> std::io::Result<File> {
-    File::open(path)
-}
-
-/// Reads the whole file from the top, wherever the footer probe left the cursor.
-fn readAll(file: &mut File) -> std::io::Result<Vec<u8>> {
-    file.seek(SeekFrom::Start(0))?;
-    let mut bytes = Vec::new();
-    file.read_to_end(&mut bytes)?;
-    Ok(bytes)
 }
 
 /// The anchors this build carries, comma-separated, for the log line and --signature`.

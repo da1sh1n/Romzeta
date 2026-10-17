@@ -16,6 +16,8 @@ use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+include!("../build_support/embed_resources.rs");
+
 /// Set this to build an installer whose binary payload is empty.
 ///
 /// For working on the UI without a 3-minute release build in front of every
@@ -165,24 +167,8 @@ fn main() {
 
     stageVersions(&out_dir, &manifest);
     stageTrustAnchors(&out_dir, &manifest);
-    embedResources();
+    embedResources("Romzeta Installer", None);
 }
-
-// ========== Embedding Version Info ==========
-
-/// Sets FileDescription/ProductName so Task Manager shows "Romzeta Installer"
-/// instead of the bare filename.
-#[cfg(windows)]
-fn embedResources() {
-    let mut res = winres::WindowsResource::new();
-    res.set("FileDescription", "Romzeta Installer");
-    res.set("ProductName", "Romzeta");
-    res.compile()
-        .expect("compile Windows resources (version info)");
-}
-
-#[cfg(not(windows))]
-fn embedResources() {}
 
 /// Writes `LAUNCHER_VERSION` and `KEEPER_VERSION`, each read from that crate's
 /// own `Cargo.toml`'s `[package].version` — not from the built exe. That

@@ -19,7 +19,7 @@ use common::cartridge as contract;
 
 use crate::catalog::Game;
 use crate::constants::*;
-use crate::log;
+use crate::game_output::{self, Log};
 use crate::steam;
 
 /// What became of one launch, as far as the player is concerned.
@@ -59,38 +59,34 @@ pub fn run(base: &Path, game: &Game, show_console_window: bool) -> Outcome {
 /// games overwhelmingly resolve assets relative to themselves, and one started
 /// from the wrong cwd fails in ways that look like corruption.
 fn spawn(base: &Path, game: &Game, show_console_window: bool) -> Result<Child, String> {
+    let log = Log::open(base);
+
     // Re-checked rather than trusted from the catalog load: `game` reaches here
     // by index over IPC (see `crate::ui`), and re-deriving the containment
     // check at the one place that actually spawns something is cheaper than a
     // second path from an untrusted `catalog.json` entry to a running process.
     if !contract::isContained(&game.exe) {
-        common::log::appendLine(
-            &base.join(LOG_FILE),
-            &format!("REFUSED {}: exe path escapes the cartridge", game.name),
-        );
+        log.line(&format!(
+            "REFUSED {}: exe path escapes the cartridge",
+            game.name
+        ));
         return Err("Failed to start — game files missing".to_string());
     }
 
     let exe = base.join(&game.exe);
-    common::log::appendLine(
-        &base.join(LOG_FILE),
-        &format!("launching {} ({})", game.name, exe.display()),
-    );
+    log.line(&format!("launching {} ({})", game.name, exe.display()));
 
     // Checked again here even though the catalog was screened at startup: the
     // cartridge is removable, and the file may be gone since.
     if !exe.is_file() {
-        common::log::appendLine(
-            &base.join(LOG_FILE),
-            &format!("FAILED {}: no such file", exe.display()),
-        );
+        log.line(&format!("FAILED {}: no such file", exe.display()));
         return Err("Failed to start — game files missing".to_string());
     }
 
     // The exe's parent always exists here (base.join of a relative path), but
     // fall back to the cartridge root rather than refusing to launch.
     let workdir = exe.parent().unwrap_or(base).to_path_buf();
-    let (stdout, stderr) = log::gameOutput(base, game);
+    let (stdout, stderr) = game_output::gameOutput(base, game);
 
     let mut command = Command::new(&exe);
     command.current_dir(&workdir).stdout(stdout).stderr(stderr);
@@ -100,17 +96,15 @@ fn spawn(base: &Path, game: &Game, show_console_window: bool) -> Result<Child, S
 
     match command.spawn() {
         Ok(child) => {
-            common::log::appendLine(
-                &base.join(LOG_FILE),
-                &format!("started pid {} in {}", child.id(), workdir.display()),
-            );
+            log.line(&format!(
+                "started pid {} in {}",
+                child.id(),
+                workdir.display()
+            ));
             Ok(child)
         }
         Err(e) => {
-            common::log::appendLine(
-                &base.join(LOG_FILE),
-                &format!("FAILED {}: {e}", exe.display()),
-            );
+            log.line(&format!("FAILED {}: {e}", exe.display()));
             Err(format!("Failed to start — {}", shortReason(&e)))
         }
     }
@@ -119,6 +113,7 @@ fn spawn(base: &Path, game: &Game, show_console_window: bool) -> Result<Child, S
 /// Blocks until the game is up (or clearly isn't). Call on a worker thread —
 /// never on the UI thread, which has a window to keep repainting.
 fn supervise(base: &Path, game: &Game, mut child: Child) -> Outcome {
+    let log = Log::open(base);
     let pid = child.id();
     match waitForWindow(&child) {
         // A window came up — but hold on briefly before believing it. A game
@@ -127,7 +122,7 @@ fn supervise(base: &Path, game: &Game, mut child: Child) -> Outcome {
         // already dead when it was asked.
         Window::Ready => match outlives(&mut child, READY_CONFIRM) {
             None => {
-                common::log::appendLine(&base.join(LOG_FILE), &format!("{} is up", game.name));
+                log.line(&format!("{} is up", game.name));
                 Outcome::Started(pid)
             }
             Some(status) => finishedEarly(base, game, status, pid),
@@ -135,20 +130,17 @@ fn supervise(base: &Path, game: &Game, mut child: Child) -> Outcome {
         Window::TimedOut => {
             // Not a failure. Saying otherwise would punish slow games, and the
             // player can see for themselves whether one is coming up.
-            common::log::appendLine(
-                &base.join(LOG_FILE),
-                &format!(
-                    "{} has no window yet after {WINDOW_WAIT_MS}ms; assuming slow start",
-                    game.name
-                ),
-            );
+            log.line(&format!(
+                "{} has no window yet after {WINDOW_WAIT_MS}ms; assuming slow start",
+                game.name
+            ));
             Outcome::Started(pid)
         }
         // WaitForInputIdle refuses non-GUI processes, and there's nothing to
         // ask on other platforms. Fall back to plain survival.
         Window::Unsupported => match outlives(&mut child, LIVENESS_GRACE) {
             None => {
-                common::log::appendLine(&base.join(LOG_FILE), &format!("{} is running", game.name));
+                log.line(&format!("{} is running", game.name));
                 Outcome::Started(pid)
             }
             Some(status) => finishedEarly(base, game, status, pid),
@@ -158,21 +150,19 @@ fn supervise(base: &Path, game: &Game, mut child: Child) -> Outcome {
 
 /// A game that was gone before we ever reported it as started.
 fn finishedEarly(base: &Path, game: &Game, status: std::process::ExitStatus, pid: u32) -> Outcome {
+    let log = Log::open(base);
     // Exit code 0 in the first couple of seconds is odd but not an error — a
     // stub that hands off to another process does exactly this.
     if status.success() {
-        common::log::appendLine(
-            &base.join(LOG_FILE),
-            &format!("{} exited immediately, cleanly", game.name),
-        );
+        log.line(&format!("{} exited immediately, cleanly", game.name));
         return Outcome::Started(pid);
     }
     // The exit code goes to the log, not under the cover: it means nothing to
     // a player, and a line long enough to wrap is worse than a short one.
-    common::log::appendLine(
-        &base.join(LOG_FILE),
-        &format!("FAILED {}: exited immediately ({status})", game.name),
-    );
+    log.line(&format!(
+        "FAILED {}: exited immediately ({status})",
+        game.name
+    ));
     Outcome::Failed("Failed to start — closed immediately".to_string())
 }
 

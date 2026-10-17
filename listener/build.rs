@@ -8,10 +8,14 @@
 //! into `OUT_DIR` as the `const ANCHORS` this crate compiles in. Both keys
 //! absent is a build error.
 
+#![allow(non_snake_case)] // camelCase functions
+
 // ########## BAKING IN THE TRUST ANCHORS ##########
 
 use std::fs;
 use std::path::PathBuf;
+
+include!("../build_support/embed_resources.rs");
 
 fn main() {
     let manifest = PathBuf::from(
@@ -64,24 +68,8 @@ fn main() {
     )
     .expect("could not write trust_anchors.rs into OUT_DIR");
 
-    embed_resources();
+    // The icon is what `LoadIconW` in `trigger/windows.rs` pulls the tray icon
+    // from, and the version block's `FileDescription` is what Task Manager
+    // shows instead of the bare filename.
+    embedResources("Romzeta Listener", Some("assets/listener.ico"));
 }
-
-/// Compiles `assets/listener.ico` and a version block into the exe.
-///
-/// The icon is what `LoadIconW` in `trigger/windows.rs` pulls the tray icon
-/// from, and the version block's `FileDescription` is what Task Manager shows
-/// instead of the bare filename — both come from the same resource, built
-/// once here rather than requiring a `.rc` file of our own.
-#[cfg(windows)]
-fn embed_resources() {
-    let mut res = winres::WindowsResource::new();
-    res.set_icon("assets/listener.ico");
-    res.set("FileDescription", "Romzeta Listener");
-    res.set("ProductName", "Romzeta");
-    res.compile()
-        .expect("could not compile the Windows resources: check assets/listener.ico");
-}
-
-#[cfg(not(windows))]
-fn embed_resources() {}

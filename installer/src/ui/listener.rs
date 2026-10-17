@@ -13,7 +13,7 @@ use crate::app::App;
 use crate::autoplay;
 use crate::listener;
 
-use super::{BAD, GOOD, WARN};
+use super::widgets;
 
 pub fn screen(app: &mut App, ui: &mut egui::Ui) {
     let ctx = ui.ctx().clone();
@@ -22,13 +22,13 @@ pub fn screen(app: &mut App, ui: &mut egui::Ui) {
     ui.separator();
 
     let installed_here = app.listener_installs.iter().any(|install| !install.legacy);
-    ui.label(
-        egui::RichText::new(if installed_here {
+    widgets::heading(
+        ui,
+        if installed_here {
             "Repair or update"
         } else {
             "Install"
-        })
-        .strong(),
+        },
     );
     ui.add_space(6.0);
 
@@ -36,7 +36,7 @@ pub fn screen(app: &mut App, ui: &mut egui::Ui) {
         Some(dir) => {
             ui.horizontal(|ui| {
                 ui.label("Goes in:");
-                ui.label(egui::RichText::new(dir.display().to_string()).strong());
+                widgets::heading(ui, dir.display().to_string());
             });
             ui.label(
                 egui::RichText::new(
@@ -46,8 +46,8 @@ pub fn screen(app: &mut App, ui: &mut egui::Ui) {
             );
         }
         None => {
-            ui.colored_label(
-                BAD,
+            widgets::bad(
+                ui,
                 "This account has no %LOCALAPPDATA%, so there is nowhere to install to.",
             );
         }
@@ -59,8 +59,8 @@ pub fn screen(app: &mut App, ui: &mut egui::Ui) {
     // true, and was the default. Neither exists now: the listener only starts a
     // launcher whose signature it can verify against a key built into it, so
     // there is nothing to type and no way to leave it open by accident.
-    ui.colored_label(
-        GOOD,
+    widgets::ok(
+        ui,
         "This PC will auto-launch any cartridge made by this installer, and no others.",
     );
     ui.label(
@@ -127,12 +127,12 @@ pub fn screen(app: &mut App, ui: &mut egui::Ui) {
 
 fn installed(app: &mut App, ui: &mut egui::Ui) {
     let ctx = ui.ctx().clone();
-    ui.label(egui::RichText::new("On this PC").strong());
+    widgets::heading(ui, "On this PC");
     ui.add_space(6.0);
 
     if app.listener_installs.is_empty() {
-        ui.colored_label(
-            WARN,
+        widgets::warn(
+            ui,
             "The listener is not installed. Cartridges won't auto-start.",
         );
         ui.add_space(6.0);
@@ -142,7 +142,7 @@ fn installed(app: &mut App, ui: &mut egui::Ui) {
 
     let mut uninstall = None;
     for install in &app.listener_installs {
-        egui::Frame::group(ui.style()).show(ui, |ui| {
+        widgets::card(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.vertical(|ui| {
                     ui.label(install.dir.display().to_string());
@@ -151,18 +151,18 @@ fn installed(app: &mut App, ui: &mut egui::Ui) {
                         // Installing folds it in; the row exists so the user can
                         // also just delete it, and so the folder is never a
                         // surprise found months later.
-                        ui.colored_label(
-                            WARN,
+                        widgets::warn(
+                            ui,
                             "Left by an earlier version. Installing removes it and puts the \
                              current one in the folder above.",
                         );
                     } else if install.autostart {
-                        ui.colored_label(GOOD, "Starts at login.");
+                        widgets::ok(ui, "Starts at login.");
                     } else {
                         // The repair case worth naming: the binary is there and
                         // nothing runs it, so the PC looks set up and isn't.
-                        ui.colored_label(
-                            BAD,
+                        widgets::bad(
+                            ui,
                             "Installed but NOT set to start at login — use Repair below.",
                         );
                     }
@@ -195,13 +195,13 @@ fn installed(app: &mut App, ui: &mut egui::Ui) {
 fn autoplayStatus(ui: &mut egui::Ui) {
     ui.add_space(4.0);
     if autoplay::suppressed() {
-        ui.colored_label(
-            GOOD,
+        widgets::ok(
+            ui,
             "Windows leaves removable drives alone — nothing opens over the launcher.",
         );
     } else if autoplay::opensAFolder() {
-        ui.colored_label(
-            WARN,
+        widgets::warn(
+            ui,
             "Windows opens a folder when a drive is plugged in — it will appear over the \
              launcher.",
         );
@@ -209,8 +209,8 @@ fn autoplayStatus(ui: &mut egui::Ui) {
         // Some other handler, or the "choose what to do" prompt. Still
         // something arriving on screen uninvited, but not worth naming
         // specifically when the fix below is the same either way.
-        ui.colored_label(
-            WARN,
+        widgets::warn(
+            ui,
             "Windows does something of its own when a drive is plugged in, which may appear \
              over the launcher.",
         );

@@ -12,6 +12,7 @@
 
 pub mod constants;
 pub mod keyfile;
+pub mod verify;
 
 // ########## THE TRUST DECISION ##########
 

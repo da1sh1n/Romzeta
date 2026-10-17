@@ -12,20 +12,22 @@
 
 use std::path::Path;
 
-use crate::app::{App, Details, Edit, KeeperState, Mode};
+use super::widgets;
+use crate::app::{App, Mode};
+use crate::game::{Details, Edit, KeeperState};
 use crate::steam::Found;
 use crate::version;
 use crate::volume::humanBytes;
 
-use crate::constants::{BAD, GOOD, STEAMDB_URL, WARN};
+use crate::constants::{BAD, STEAMDB_URL};
 
 pub fn screen(app: &mut App, ctx: &egui::Context, ui: &mut egui::Ui) {
     name(app, ui);
     ui.separator();
 
     if app.mode == Mode::Edit {
-        staleLauncher(app, ctx, ui);
-        staleKeeper(app, ctx, ui);
+        let _ = staleBanner(app, ctx, ui, Banner::Launcher);
+        let _ = staleBanner(app, ctx, ui, Banner::Keeper);
         existing(app, ctx, ui);
         ui.separator();
     }
@@ -83,55 +85,58 @@ fn name(app: &mut App, ui: &mut egui::Ui) {
     ui.add_space(8.0);
 }
 
-/// Shown when the cartridge's `launcher.exe` states a version other than the
-/// one this installer carries. An empty plan cannot reach Review
-/// (`Plan::isEmpty`), so this is the only route to refreshing a launcher on a
-/// cartridge whose games and name are otherwise fine.
-fn staleLauncher(app: &mut App, ctx: &egui::Context, ui: &mut egui::Ui) {
-    let Some(theirs) = app.staleLauncher else {
-        return;
-    };
-    let ours = version::bundled()
-        .expect("staleLauncher is only set when both the probe and the bundled version parsed");
-    egui::Frame::group(ui.style()).show(ui, |ui| {
-        ui.colored_label(
-            WARN,
-            format!(
-                "This cartridge's launcher is version {theirs}, this installer carries {ours}."
-            ),
-        );
-        if ui.button("Update launcher").clicked() {
-            app.updateLauncher(ctx);
-        }
-    });
-    ui.add_space(8.0);
+/// Which half of the cartridge [`staleBanner`] is reporting on — the only
+/// thing that differs between the launcher and keeper cases.
+#[derive(Clone, Copy)]
+enum Banner {
+    Launcher,
+    Keeper,
 }
 
-/// The keeper counterpart to [`staleLauncher`] — shown when the cartridge
-/// either has an out-of-date `keeper.exe` or, on a cartridge from before
-/// keeper existed, none at all.
-fn staleKeeper(app: &mut App, ctx: &egui::Context, ui: &mut egui::Ui) {
-    let Some(state) = app.staleKeeper else {
-        return;
+/// Shown when the cartridge's `launcher.exe` or `keeper.exe` states a version
+/// other than the one this installer carries — or, for the keeper, when the
+/// cartridge predates it and carries none at all. An empty plan cannot reach
+/// Review (`Plan::isEmpty`), so this is the only route to refreshing either on
+/// a cartridge whose games and name are otherwise fine.
+fn staleBanner(app: &mut App, ctx: &egui::Context, ui: &mut egui::Ui, which: Banner) -> Option<()> {
+    let message = match which {
+        Banner::Launcher => {
+            let theirs = app.stale_launcher?;
+            let ours = version::bundled().expect(
+                "stale_launcher is only set when both the probe and the bundled version parsed",
+            );
+            format!("This cartridge's launcher is version {theirs}, this installer carries {ours}.")
+        }
+        Banner::Keeper => {
+            let state = app.stale_keeper?;
+            let ours = version::bundledKeeper()
+                .expect("stale_keeper is only set when the bundled keeper version parsed");
+            match state {
+                KeeperState::Missing => format!(
+                    "This cartridge has no keeper — it predates one. This installer carries \
+                     version {ours}."
+                ),
+                KeeperState::Stale(theirs) => format!(
+                    "This cartridge's keeper is version {theirs}, this installer carries {ours}."
+                ),
+            }
+        }
     };
-    let ours = version::bundledKeeper()
-        .expect("staleKeeper is only set when the bundled keeper version parsed");
-    egui::Frame::group(ui.style()).show(ui, |ui| {
-        let message = match state {
-            KeeperState::Missing => format!(
-                "This cartridge has no keeper — it predates one. This installer carries \
-                 version {ours}."
-            ),
-            KeeperState::Stale(theirs) => format!(
-                "This cartridge's keeper is version {theirs}, this installer carries {ours}."
-            ),
+    widgets::card(ui, |ui| {
+        widgets::warn(ui, message);
+        let label = match which {
+            Banner::Launcher => "Update launcher",
+            Banner::Keeper => "Update keeper",
         };
-        ui.colored_label(WARN, message);
-        if ui.button("Update keeper").clicked() {
-            app.updateKeeper(ctx);
+        if ui.button(label).clicked() {
+            match which {
+                Banner::Launcher => app.updateLauncher(ctx),
+                Banner::Keeper => app.updateKeeper(ctx),
+            }
         }
     });
     ui.add_space(8.0);
+    Some(())
 }
 
 /// What the cartridge already holds. Each game is one line until its Edit
@@ -144,7 +149,7 @@ fn existing(app: &mut App, ctx: &egui::Context, ui: &mut egui::Ui) {
         ui.add_space(8.0);
         return;
     }
-    ui.label(egui::RichText::new("Already on this cartridge").strong());
+    widgets::heading(ui, "Already on this cartridge");
     ui.add_space(4.0);
 
     // Both kept the same length as `existing` here rather than at every call
@@ -169,7 +174,7 @@ fn existing(app: &mut App, ctx: &egui::Context, ui: &mut egui::Ui) {
         let removed = remove[index];
         let edit = &mut edits[index];
 
-        egui::Frame::group(ui.style()).show(ui, |ui| {
+        widgets::card(ui, |ui| {
             ui.horizontal(|ui| {
                 let mut checked = removed;
                 if ui.checkbox(&mut checked, "Remove").changed() {
@@ -244,8 +249,8 @@ fn existing(app: &mut App, ctx: &egui::Context, ui: &mut egui::Ui) {
 
             ui.add_space(6.0);
             match open.blocker() {
-                Some(blocker) => ui.colored_label(WARN, blocker),
-                None if open.changed() => ui.colored_label(GOOD, "Changed."),
+                Some(blocker) => widgets::warn(ui, blocker),
+                None if open.changed() => widgets::ok(ui, "Changed."),
                 None => ui.label(egui::RichText::new("Unchanged.").weak()),
             };
         });
@@ -268,8 +273,8 @@ fn existing(app: &mut App, ctx: &egui::Context, ui: &mut egui::Ui) {
     }
 
     if app.remove.iter().any(|r| *r) {
-        ui.colored_label(
-            WARN,
+        widgets::warn(
+            ui,
             "Removing deletes that game's folder and cover from the cartridge.",
         );
     }
@@ -281,7 +286,7 @@ fn draft(app: &mut App, index: usize, ui: &mut egui::Ui) -> bool {
     let mut dropped = false;
     let mut error = None;
 
-    egui::Frame::group(ui.style()).show(ui, |ui| {
+    widgets::card(ui, |ui| {
         let draft = &mut app.drafts[index];
 
         ui.horizontal(|ui| {
@@ -298,10 +303,34 @@ fn draft(app: &mut App, index: usize, ui: &mut egui::Ui) -> bool {
                 .weak()
                 .small(),
         );
+        if let Some(id) = &draft.resume_id {
+            ui.label(
+                egui::RichText::new(format!(
+                    "Resuming games/{id} — picks up where an earlier run left off."
+                ))
+                .weak()
+                .small(),
+            );
+        }
         ui.add_space(6.0);
 
         let source = draft.source.clone();
-        if let Some(problem) = details(("draft", index), &source, None, &mut draft.details, ui) {
+        // Whatever an interrupted run already wrote for this draft — see
+        // `Draft::resume_cover` — so a resumed row reads the same as an
+        // untouched one on the cartridge rather than looking like nothing has
+        // been chosen yet.
+        let keeping = draft
+            .resume_cover
+            .as_ref()
+            .and_then(|path| path.file_name())
+            .map(|name| name.to_string_lossy().to_string());
+        if let Some(problem) = details(
+            ("draft", index),
+            &source,
+            keeping.as_deref(),
+            &mut draft.details,
+            ui,
+        ) {
             error = Some(problem);
         }
         if draft.details.scanning() {
@@ -320,8 +349,8 @@ fn draft(app: &mut App, index: usize, ui: &mut egui::Ui) -> bool {
                     .small(),
             );
             match draft.blocker() {
-                Some(blocker) => ui.colored_label(WARN, blocker),
-                None => ui.colored_label(GOOD, "Ready."),
+                Some(blocker) => widgets::warn(ui, blocker),
+                None => widgets::ok(ui, "Ready."),
             };
         });
     });
@@ -355,7 +384,7 @@ fn details(
         return None;
     }
     let Some(scan) = &d.scan else {
-        ui.colored_label(BAD, "That folder could not be read.");
+        widgets::bad(ui, "That folder could not be read.");
         return None;
     };
     let candidates = scan.candidates.clone();
@@ -411,8 +440,8 @@ fn details(
     } else if d.exeRelative().is_none() {
         // Nothing is selected and there is nothing to fall back to — which is
         // either an empty list or a list too close to call.
-        ui.colored_label(
-            WARN,
+        widgets::warn(
+            ui,
             match candidates.is_empty() {
                 true => "No likely executable in that folder — use Browse to point at one.".into(),
                 // Naming the count is what makes it clear this is a real choice
@@ -482,14 +511,14 @@ fn details(
                 ui.label(egui::RichText::new(format!("Keeping {current}")).weak());
             }
             (None, None) => {
-                ui.colored_label(WARN, "None chosen.");
+                widgets::warn(ui, "None chosen.");
             }
         }
     });
     if let Some(warning) = &d.image_warning {
         // A warning, not a rejection: v1 copies the file as-is rather than
         // resizing it, and the launcher renders whatever shape it is given.
-        ui.colored_label(WARN, warning);
+        widgets::warn(ui, warning);
     }
 
     error
@@ -530,8 +559,8 @@ fn appid(salt: (&str, usize), d: &mut Details, ui: &mut egui::Ui) {
         // Typed, or nothing to type over yet. Only the empty case is a problem,
         // and the footer already names it — this says where to go about it.
         None if d.appid.trim().is_empty() => {
-            ui.colored_label(
-                WARN,
+            widgets::warn(
+                ui,
                 "Not recorded on this PC — look the game up on steamdb.info and type its id in.",
             );
         }

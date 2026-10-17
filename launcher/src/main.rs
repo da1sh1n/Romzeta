@@ -14,7 +14,7 @@
 
 // ########## ENTRY POINT ##########
 
-use launcher::constants::LOG_FILE;
+use launcher::game_output::Log;
 use launcher::{content, instance, ui};
 
 fn main() -> wry::Result<()> {
@@ -32,7 +32,7 @@ fn main() -> wry::Result<()> {
     // A read-only cartridge still has to show its games, so a layout that could
     // not be written is a log line and nothing more.
     if let Err(problem) = content::ensureLayout(&base_dir) {
-        common::log::appendLine(&base_dir.join(LOG_FILE), &problem);
+        Log::open(&base_dir).line(&problem);
     }
 
     // Single-instance: a named mutex the OS releases when the process dies.

@@ -12,18 +12,20 @@
 use std::path::Path;
 #[cfg(windows)]
 use std::path::PathBuf;
-#[cfg(windows)]
 use std::process::{Command, Stdio};
-#[cfg(windows)]
 use std::thread;
-#[cfg(windows)]
 use std::time::Instant;
 
+#[cfg(not(windows))]
+use common::cartridge::APPID_FILE;
 #[cfg(windows)]
 use common::reg::{self, Root::CurrentUser as HKCU, Root::LocalMachine as HKLM};
 
+#[cfg(not(windows))]
+use crate::catalog::Game;
 #[cfg(windows)]
-use crate::constants::{ACTIVE_KEY, MACHINE_KEYS, STEAM_POLL, STEAM_WAIT, USER_KEY};
+use crate::constants::{ACTIVE_KEY, MACHINE_KEYS, USER_KEY};
+use crate::constants::{STEAM_POLL, STEAM_WAIT};
 use crate::game_output::Log;
 
 /// Starts Steam silently and blocks until it is ready to answer a game, or
@@ -80,13 +82,87 @@ pub fn ensureRunning(base: &Path) -> Result<(), String> {
     }
 }
 
-/// The readiness check reads Steam's own registry keys, which exist only on
-/// Windows. Rather than start a client nothing can then verify, this says so and
-/// lets the player see why.
+// ========== Linux: Steam Starts The Game ==========
+
+/// Hands the game to Steam and returns the pid of the process Steam wraps it
+/// in, which lives exactly as long as the game.
 #[cfg(not(windows))]
-pub fn ensureRunning(base: &Path) -> Result<(), String> {
-    Log::open(base).line("FAILED steam: only supported on Windows");
-    Err("Failed to start — Steam support needs Windows".to_string())
+pub fn launchThroughSteam(base: &Path, game: &Game) -> Result<u32, String> {
+    let log = Log::open(base);
+    let Some(appid) = appidBesideExe(base, &game.exe) else {
+        log.line(&format!(
+            "FAILED {}: no readable {APPID_FILE} beside the exe",
+            game.name
+        ));
+        return Err("Failed to start — no Steam app id".to_string());
+    };
+
+    log.line(&format!(
+        "asking steam to start {} (app {appid})",
+        game.name
+    ));
+    // Starts the client too when it is down; this process then is the client
+    let spawned = Command::new("steam")
+        .arg("-applaunch")
+        .arg(appid.to_string())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn();
+    let mut child = match spawned {
+        Ok(child) => child,
+        Err(e) => {
+            log.line(&format!("FAILED steam: {e}"));
+            return Err("Failed to start — Steam isn't installed".to_string());
+        }
+    };
+    // Reaped aside so a short-lived hand-off process never lingers as a zombie
+    thread::spawn(move || child.wait());
+
+    let deadline = Instant::now() + STEAM_WAIT;
+    while Instant::now() < deadline {
+        if let Some(pid) = steamLaunchPid(appid) {
+            log.line(&format!("{} is up under steam, pid {pid}", game.name));
+            return Ok(pid);
+        }
+        thread::sleep(STEAM_POLL);
+    }
+    log.line(&format!(
+        "FAILED {}: steam never started app {appid}",
+        game.name
+    ));
+    Err("Failed to start — Steam didn't start the game".to_string())
+}
+
+/// The id the installer wrote beside the exe, `None` if missing or malformed.
+#[cfg(not(windows))]
+fn appidBesideExe(base: &Path, exe: &str) -> Option<u32> {
+    let dir = base.join(exe).parent()?.to_path_buf();
+    let text = std::fs::read_to_string(dir.join(APPID_FILE)).ok()?;
+    common::cartridge::parseAppid(&text)
+}
+
+/// Steam runs every game under `reaper SteamLaunch AppId=<id> -- …`.
+#[cfg(not(windows))]
+fn steamLaunchPid(appid: u32) -> Option<u32> {
+    let wanted = format!("AppId={appid}");
+    for entry in std::fs::read_dir("/proc").ok()?.flatten() {
+        let Some(pid) = entry
+            .file_name()
+            .to_str()
+            .and_then(|name| name.parse().ok())
+        else {
+            continue;
+        };
+        let Ok(cmdline) = std::fs::read(entry.path().join("cmdline")) else {
+            continue;
+        };
+        let mut args = cmdline.split(|byte| *byte == 0);
+        if args.clone().any(|arg| arg == b"SteamLaunch") && args.any(|arg| arg == wanted.as_bytes())
+        {
+            return Some(pid);
+        }
+    }
+    None
 }
 
 /// Whether a game could complete its DRM handshake right now.

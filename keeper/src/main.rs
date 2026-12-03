@@ -31,4 +31,6 @@ fn main() {
     // have something to hang the AUMID identity.
     #[cfg(windows)]
     window::runBehindHiddenWindow(args.base_dir, args.pid, args.playtime_path);
+    #[cfg(not(windows))]
+    run::run(&args.base_dir, args.pid, args.playtime_path);
 }

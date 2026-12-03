@@ -17,14 +17,22 @@ use std::time::Instant;
 use tao::dpi::LogicalSize;
 use tao::event::{Event, WindowEvent};
 use tao::event_loop::{ControlFlow, EventLoopBuilder};
+#[cfg(not(windows))]
+use tao::platform::unix::{EventLoopBuilderExtUnix, WindowExtUnix};
 use tao::window::WindowBuilder;
-use wry::{WebContext, WebViewBuilder, WebViewBuilderExtWindows};
+#[cfg(not(windows))]
+use wry::WebViewBuilderExtUnix;
+#[cfg(windows)]
+use wry::WebViewBuilderExtWindows;
+use wry::{WebContext, WebViewBuilder};
 
 use crate::catalog;
 use crate::constants::*;
 use crate::ipc::Action;
+#[cfg(windows)]
+use crate::tray;
 use crate::window;
-use crate::{assets, config, game_output, ipc, keeper, launch, order, page, tray};
+use crate::{assets, config, game_output, ipc, keeper, launch, order, page};
 
 /// `pub` so `tray` can send `TrayRestoreRequested` back into
 /// this event loop.
@@ -99,8 +107,14 @@ pub fn run(base_dir: &Path) -> wry::Result<()> {
     // to delete even though one of its two children always is.
     let mut web_context = WebContext::new(Some(base_dir.join("assets")));
 
-    let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
+    let mut event_loop_builder = EventLoopBuilder::<UserEvent>::with_user_event();
+    // The Wayland app_id, which Hyprland window rules match to float and center it
+    #[cfg(not(windows))]
+    event_loop_builder.with_app_id(APP_ID);
+    let event_loop = event_loop_builder.build();
     let proxy = event_loop.create_proxy();
+    #[cfg(not(windows))]
+    let restore_proxy = proxy.clone();
 
     let (window_width, window_height) = window::size(
         &event_loop,
@@ -132,6 +146,7 @@ pub fn run(base_dir: &Path) -> wry::Result<()> {
 
     // Before `proxy` is moved into the IPC handler below: the tray icon's
     // own window needs a clone to send `TrayRestoreRequested` back here.
+    #[cfg(windows)]
     if !tray::init(proxy.clone()) {
         game_output::Log::open(base_dir)
             .line("failed to create the tray icon window; continuing without one");
@@ -151,19 +166,12 @@ pub fn run(base_dir: &Path) -> wry::Result<()> {
     let mut usage_order = config.usage_order.clone();
     let game_count = games.len();
 
-    let webview = WebViewBuilder::new_with_web_context(&mut web_context)
+    let builder = WebViewBuilder::new_with_web_context(&mut web_context)
         .with_custom_protocol("app".into(), move |_webview_id, request| {
             assets::handleRequest(&base_for_protocol, request)
         })
         .with_url("app://localhost")
         .with_initialization_script(init_script)
-        .with_additional_browser_args(
-            "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection \
-             --disable-gpu --disable-extensions --disable-background-networking \
-             --disable-backgrounding-occluded-windows --disable-breakpad \
-             --disable-component-update --disable-default-apps --disable-sync \
-             --no-default-browser-check --renderer-process-limit=1",
-        )
         .with_background_color(backgroundRgba(&config.primary_color))
         .with_ipc_handler(move |request| {
             match ipc::handleIpc(request.body().as_str()) {
@@ -226,8 +234,21 @@ pub fn run(base_dir: &Path) -> wry::Result<()> {
                 }
                 Action::Unknown => {}
             }
-        })
+        });
+
+    #[cfg(windows)]
+    let webview = builder
+        .with_additional_browser_args(
+            "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection \
+             --disable-gpu --disable-extensions --disable-background-networking \
+             --disable-backgrounding-occluded-windows --disable-breakpad \
+             --disable-component-update --disable-default-apps --disable-sync \
+             --no-default-browser-check --renderer-process-limit=1",
+        )
         .build(&window)?;
+    // `build` is X11-only on Linux; the GTK box works on Wayland too
+    #[cfg(not(windows))]
+    let webview = builder.build_gtk(window.default_vbox().expect("tao window has no GTK box"))?;
 
     let mut state = LoopState::new();
 
@@ -239,6 +260,7 @@ pub fn run(base_dir: &Path) -> wry::Result<()> {
             }
             | Event::UserEvent(UserEvent::CloseRequested) => {
                 state.exiting = true;
+                #[cfg(windows)]
                 tray::remove();
             }
             Event::UserEvent(UserEvent::HideRequested) => state.hiding = true,
@@ -246,6 +268,7 @@ pub fn run(base_dir: &Path) -> wry::Result<()> {
                 window.set_visible(true);
                 window::raise(&window);
                 state.topmost_until = Some(Instant::now() + TOPMOST_GRACE);
+                #[cfg(windows)]
                 tray::remove();
             }
             Event::UserEvent(UserEvent::LaunchOutcome {
@@ -286,6 +309,17 @@ pub fn run(base_dir: &Path) -> wry::Result<()> {
                     usage_order = order::promote(&usage_order, game_count, index);
                     config::store(&base_for_usage, "usage_order", config::ids(&usage_order));
                     state.hide_deadline = Some(Instant::now() + LAUNCH_HIDE_FALLBACK);
+                    // No tray on Linux: the window comes back on its own once the game is gone
+                    #[cfg(not(windows))]
+                    if let Some(pid) = pid {
+                        let proxy = restore_proxy.clone();
+                        thread::spawn(move || {
+                            while common::lease::processExists(pid) {
+                                thread::sleep(RESTORE_POLL);
+                            }
+                            let _ = proxy.send_event(UserEvent::TrayRestoreRequested);
+                        });
+                    }
                 }
             }
             _ => {}
@@ -315,6 +349,7 @@ pub fn run(base_dir: &Path) -> wry::Result<()> {
             state.hide_deadline = None;
             state.topmost_until = None;
             window::hide(&window);
+            #[cfg(windows)]
             if !tray::show() {
                 game_output::Log::open(&base_for_usage)
                     .line("failed to add the tray icon; continuing without one");

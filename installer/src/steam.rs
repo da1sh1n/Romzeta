@@ -16,7 +16,9 @@ use std::fs::File;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
-use crate::constants::{APPID_FILE, LIBRARY_DIR, MANIFEST_BYTES, MAX_LIBRARY_DEPTH};
+use common::cartridge::APPID_FILE;
+
+use crate::constants::{LIBRARY_DIR, MANIFEST_BYTES, MAX_LIBRARY_DEPTH};
 
 /// Where an id came from, so the screen can say so rather than making the user
 /// wonder where a number they did not type appeared from.
@@ -47,15 +49,7 @@ pub fn detect(source: &Path, exeRelative: Option<&Path>) -> Option<(u32, Found)>
     fromManifest(source).map(|appid| (appid, Found::Manifest))
 }
 
-/// An app id from text a person typed or a file held. Zero is refused: it is
-/// what an empty or malformed manifest parses to, and no game has it.
-pub fn parse(text: &str) -> Option<u32> {
-    let trimmed = text.trim();
-    if trimmed.is_empty() || !trimmed.bytes().all(|b| b.is_ascii_digit()) {
-        return None;
-    }
-    trimmed.parse().ok().filter(|appid| *appid != 0)
-}
+pub use common::cartridge::parseAppid as parse;
 
 /// Where `steam_appid.txt` goes for a game copied to `destination`: beside the
 /// exe, which for a nested exe is *not* the game folder's root.

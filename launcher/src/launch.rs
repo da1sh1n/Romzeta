@@ -40,10 +40,22 @@ pub fn run(base: &Path, game: &Game, show_console_window: bool) -> Outcome {
     // Before the spawn, not after: the game's DRM asks for the client during its
     // own startup, so a client that arrives late is a client that arrived too
     // late.
+    #[cfg(windows)]
     if game.steam
         && let Err(message) = steam::ensureRunning(base)
     {
         return Outcome::Failed(message);
+    }
+    // Linux: Steam itself starts the game, so it picks native or Proton and runs Cloud
+    #[cfg(not(windows))]
+    if game.steam {
+        if !contract::isContained(&game.exe) {
+            return Outcome::Failed("Failed to start — game files missing".to_string());
+        }
+        return match steam::launchThroughSteam(base, game) {
+            Ok(pid) => Outcome::Started(pid),
+            Err(message) => Outcome::Failed(message),
+        };
     }
     match spawn(base, game, show_console_window) {
         Ok(child) => supervise(base, game, child),
@@ -88,7 +100,7 @@ fn spawn(base: &Path, game: &Game, show_console_window: bool) -> Result<Child, S
     let workdir = exe.parent().unwrap_or(base).to_path_buf();
     let (stdout, stderr) = game_output::gameOutput(base, game);
 
-    let mut command = Command::new(&exe);
+    let mut command = gameCommand(&exe, game);
     command.current_dir(&workdir).stdout(stdout).stderr(stderr);
     if !show_console_window {
         suppressConsoleWindow(&mut command);
@@ -220,6 +232,32 @@ fn waitForWindow(child: &Child) -> Window {
 #[cfg(not(windows))]
 fn waitForWindow(_child: &Child) -> Window {
     Window::Unsupported
+}
+
+#[cfg(windows)]
+fn gameCommand(exe: &Path, _game: &Game) -> Command {
+    Command::new(exe)
+}
+
+/// A Windows `.exe` on Linux runs through umu-run, in its own prefix on the PC.
+#[cfg(not(windows))]
+fn gameCommand(exe: &Path, game: &Game) -> Command {
+    let is_windows_exe = exe
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("exe"));
+    if !is_windows_exe {
+        return Command::new(exe);
+    }
+    let prefix = std::env::home_dir()
+        .unwrap_or_default()
+        .join(PREFIXES_DIR)
+        .join(contract::slug(&game.name));
+    let mut command = Command::new(UMU_RUN);
+    command
+        .arg(exe)
+        .env("WINEPREFIX", prefix)
+        .env("GAMEID", UMU_GAME_ID);
+    command
 }
 
 /// Stops a console-subsystem exe from opening a console window of its own. A

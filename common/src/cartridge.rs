@@ -13,6 +13,8 @@ use std::collections::HashSet;
 use std::ffi::{OsStr, OsString};
 use std::path::{Component, Path, PathBuf};
 
+use crate::saves::SaveFolders;
+
 // ========== Names On The Cartridge ==========
 
 /// The launcher's filename, hardcoded per platform rather than read off the
@@ -51,6 +53,9 @@ pub const LOGS_DIR: &str = "logs";
 
 /// Per-game playtime counter, inside that game's own folder.
 pub const PLAYTIME_FILE: &str = "counter.txt";
+
+/// The name `steam_api.dll` looks for, beside the executable it is loaded into.
+pub const APPID_FILE: &str = "steam_appid.txt";
 
 /// WebView2's cache. The leaf name is the engine's own and cannot be chosen.
 pub const WEBVIEW_CACHE_DIR: &str = "assets/EBWebView";
@@ -158,6 +163,18 @@ pub fn uniqueSlug(name: &str, taken: &mut HashSet<String>) -> String {
     candidate
 }
 
+// ========== The Steam App Id ==========
+
+/// An app id from text a person typed or a file held. Zero is refused: it is
+/// what an empty or malformed manifest parses to, and no game has it.
+pub fn parseAppid(text: &str) -> Option<u32> {
+    let trimmed = text.trim();
+    if trimmed.is_empty() || !trimmed.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    trimmed.parse().ok().filter(|appid| *appid != 0)
+}
+
 // ========== The Catalog Entry ==========
 
 /// One row of `catalog.json`. The field names are the on-disk format's, so they
@@ -173,6 +190,10 @@ pub struct Entry {
     /// gains no key it never needed.
     #[serde(default, skip_serializing_if = "isFalse")]
     pub steam: bool,
+    /// This game's folder under the PC's saves root, which the launcher keeps
+    /// in sync with `saves/<slug>/` on the cartridge.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub saves: Option<String>,
 }
 
 /// `skip_serializing_if` wants `fn(&T) -> bool`, which `Not::not` is not.
@@ -188,6 +209,8 @@ fn isFalse(value: &bool) -> bool {
 const PID_FLAG: &str = "--pid";
 const BASE_FLAG: &str = "--base";
 const PLAYTIME_FLAG: &str = "--playtime";
+const SAVES_PC_FLAG: &str = "--saves-pc";
+const SAVES_DISK_FLAG: &str = "--saves-disk";
 
 /// What the launcher tells the keeper about the game it just started.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -196,6 +219,8 @@ pub struct KeeperArgs {
     pub base_dir: PathBuf,
     /// Where the keeper ticks this game's playtime counter, when it has one.
     pub playtime_path: Option<PathBuf>,
+    /// The two save folders to sync once the game is gone.
+    pub saves: Option<SaveFolders>,
 }
 
 impl KeeperArgs {
@@ -211,6 +236,12 @@ impl KeeperArgs {
             argv.push(OsString::from(PLAYTIME_FLAG));
             argv.push(path.clone().into_os_string());
         }
+        if let Some(saves) = &self.saves {
+            argv.push(OsString::from(SAVES_PC_FLAG));
+            argv.push(saves.pc.clone().into_os_string());
+            argv.push(OsString::from(SAVES_DISK_FLAG));
+            argv.push(saves.disk.clone().into_os_string());
+        }
         argv
     }
 }
@@ -224,6 +255,8 @@ pub fn parseKeeperArgs<I: IntoIterator<Item = OsString>>(args: I) -> Option<Keep
     let mut pid = None;
     let mut base_dir = None;
     let mut playtime_path = None;
+    let mut saves_pc = None;
+    let mut saves_disk = None;
 
     while let Some(arg) = args.next() {
         if arg == PID_FLAG {
@@ -232,12 +265,21 @@ pub fn parseKeeperArgs<I: IntoIterator<Item = OsString>>(args: I) -> Option<Keep
             base_dir = args.next().map(PathBuf::from);
         } else if arg == PLAYTIME_FLAG {
             playtime_path = args.next().map(PathBuf::from);
+        } else if arg == SAVES_PC_FLAG {
+            saves_pc = args.next().map(PathBuf::from);
+        } else if arg == SAVES_DISK_FLAG {
+            saves_disk = args.next().map(PathBuf::from);
         }
     }
+    let saves = match (saves_pc, saves_disk) {
+        (Some(pc), Some(disk)) => Some(SaveFolders { pc, disk }),
+        _ => None,
+    };
 
     Some(KeeperArgs {
         pid: pid?,
         base_dir: base_dir?,
         playtime_path,
+        saves,
     })
 }

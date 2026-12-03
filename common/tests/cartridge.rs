@@ -156,6 +156,7 @@ fn keeper_args_round_trip_through_argv() {
             pid: 4242,
             base_dir: PathBuf::from(r"E:\"),
             playtime_path: Some(PathBuf::from(r"E:\games\celeste\counter.txt")),
+            saves: None,
         };
         let without = KeeperArgs {
             playtime_path: None,

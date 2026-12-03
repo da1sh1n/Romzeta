@@ -304,6 +304,7 @@ impl Edit {
                 None => self.original.image.clone(),
             },
             steam: self.details.steam,
+            saves: self.original.saves.clone(),
         }
     }
 

@@ -250,6 +250,19 @@ pub const STEAM_WAIT: Duration = Duration::from_secs(120);
 /// How often the wait above re-reads Steam's `ActiveProcess` key.
 pub const STEAM_POLL: Duration = Duration::from_millis(250);
 
+// ========== Linux Game Runners ==========
+
+#[cfg(not(windows))]
+pub const UMU_RUN: &str = "umu-run"; // runs a non-Steam .exe through Proton
+#[cfg(not(windows))]
+pub const UMU_GAME_ID: &str = "umu-0"; // no umu protonfixes entry
+#[cfg(not(windows))]
+pub const PREFIXES_DIR: &str = "Games/Prefixes"; // under $HOME, one Wine prefix per game
+#[cfg(not(windows))]
+pub const APP_ID: &str = "romzeta.launcher"; // GTK wants a dotted id; Hyprland sees it as the class
+#[cfg(not(windows))]
+pub const RESTORE_POLL: Duration = Duration::from_secs(1); // how often a hidden launcher checks the game is gone
+
 // ========== The Settings Table (config.rs) ==========
 
 /// Every setting, in the order they appear in a config file. This is the single

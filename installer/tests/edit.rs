@@ -26,6 +26,7 @@ fn onCartridge() -> Edit {
         exe: "games/portal_2/bin/portal2.exe".into(),
         image: "assets/images/portal_2.png".into(),
         steam: true,
+        saves: None,
     };
     Edit {
         dir: PathBuf::from(r"E:\games\portal_2"),

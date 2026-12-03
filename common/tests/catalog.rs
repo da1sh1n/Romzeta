@@ -23,18 +23,21 @@ fn fixture() -> Vec<Entry> {
             exe: "games/celeste/celeste.exe".into(),
             image: "assets/images/celeste.png".into(),
             steam: false,
+            saves: None,
         },
         Entry {
             name: "Baldur's Gate 3: Definitive Edition".into(),
             exe: "games/baldur_s_gate_3/bin/bg3.exe".into(),
             image: "assets/images/baldur_s_gate_3.png".into(),
             steam: true,
+            saves: None,
         },
         Entry {
             name: "hollow knight".into(),
             exe: "games/hollow_knight/hollow_knight.exe".into(),
             image: "images/hollow_knight.png".into(),
             steam: false,
+            saves: None,
         },
     ]
 }

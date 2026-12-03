@@ -68,6 +68,7 @@ impl PlannedGame {
             exe: catalog::exePath(&self.game_id, &self.exe_relative),
             image: catalog::imagePath(&self.game_id, &self.image),
             steam: self.steam,
+            saves: None,
         }
     }
 }

@@ -26,6 +26,7 @@ fn anEntry() -> Entry {
         exe: "games/celeste/celeste.exe".into(),
         image: "assets/images/celeste.png".into(),
         steam: false,
+        saves: None,
     }
 }
 
@@ -90,6 +91,7 @@ fn a_cover_written_by_an_older_installer_still_resolves() {
             exe: "games/bg3/bg3.exe".into(),
             image: "images/bg3.png".into(),
             steam: false,
+            saves: None,
         };
         let current = Entry {
             image: "assets/images/bg3.png".into(),
@@ -118,6 +120,7 @@ fn an_entry_says_which_folder_and_exe_are_its_own() {
             exe: "games/portal_2/bin/portal2.exe".into(),
             image: "assets/images/portal_2.png".into(),
             steam: true,
+            saves: None,
         };
         // The game_id is read off the path, never re-derived from the name — the
         // two part company the moment a game is renamed, and the folder is what
@@ -183,12 +186,14 @@ fn removal_paths_stay_inside_the_cartridge() {
             exe: "../../Windows/System32/cmd.exe".into(),
             image: "../../Windows/x.png".into(),
             steam: false,
+            saves: None,
         };
         let ok = Entry {
             name: "bg3".into(),
             exe: "games/bg3/bin/bg3.exe".into(),
             image: "images/bg3.png".into(),
             steam: false,
+            saves: None,
         };
         // An exe sitting directly in games/ names no folder to delete.
         let shallow = Entry {
@@ -196,6 +201,7 @@ fn removal_paths_stay_inside_the_cartridge() {
             exe: "games/loose.exe".into(),
             image: "images/loose.png".into(),
             steam: false,
+            saves: None,
         };
 
         let mut proved = checks();

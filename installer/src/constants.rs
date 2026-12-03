@@ -194,9 +194,6 @@ pub const EXTERNAL: [STORAGE_BUS_TYPE; 4] = [BusTypeUsb, BusType1394, BusTypeSd,
 
 // ========== The Steam App Id (steam.rs) ==========
 
-/// The name `steam_api.dll` looks for, beside the executable it is loaded into.
-pub const APPID_FILE: &str = "steam_appid.txt";
-
 /// Steam's own install records, one `appmanifest_<appid>.acf` per installed game.
 pub const LIBRARY_DIR: &str = "steamapps";
 

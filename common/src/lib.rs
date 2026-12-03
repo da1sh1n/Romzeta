@@ -22,6 +22,7 @@ pub mod constants;
 pub mod lease;
 pub mod log;
 pub mod paths;
+pub mod saves;
 pub mod time;
 pub mod version;
 

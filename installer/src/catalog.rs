@@ -1,8 +1,8 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // Copyright (C) 2026 da1sh1n
-// This file is part of Romzeta, licensed under the GNU General Public License
-// v3.0 or later. Romzeta comes with ABSOLUTELY NO WARRANTY. See the LICENSE file
-// or <https://www.gnu.org/licenses/> for details.
+// This file is part of Romzeta, licensed under the PolyForm Noncommercial
+// License 1.0.0. Romzeta comes with NO WARRANTY. See the LICENSE file or
+// <https://polyformproject.org/licenses/noncommercial/1.0.0> for details.
 
 //! Writes and reads `catalog.json`. The slugs and cartridge paths its entries
 //! hold are `common::cartridge`'s job; this file builds catalog strings out of
@@ -25,12 +25,6 @@ pub fn read(root: &Path) -> Result<Vec<Entry>, String> {
     common::catalog::read(root).map_err(|damage| damage.to_string())
 }
 
-/// Pretty-printed, trailing newline: the same file a finished cartridge is
-/// hand-edited by.
-pub fn write(root: &Path, entries: &[Entry]) -> std::io::Result<()> {
-    common::catalog::write(root, entries)
-}
-
 /// `games/<slug>/<exe>` for the catalog's `exe` field.
 pub fn exePath(slug: &str, exeRelative: &Path) -> String {
     format!(
@@ -40,7 +34,7 @@ pub fn exePath(slug: &str, exeRelative: &Path) -> String {
     )
 }
 
-/// `images/<game_id>.<ext>` for the catalog's `image` field.
+/// `assets/images/<game_id>.<ext>` for the catalog's `image` field.
 ///
 /// The extension is kept from the file the user picked rather than forced to
 /// `.png`: the launcher hands the path to the webview, which goes by content and

@@ -1,25 +1,26 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // Copyright (C) 2026 da1sh1n
-// This file is part of Romzeta, licensed under the GNU General Public License
-// v3.0 or later. Romzeta comes with ABSOLUTELY NO WARRANTY. See the LICENSE file
-// or <https://www.gnu.org/licenses/> for details.
+// This file is part of Romzeta, licensed under the PolyForm Noncommercial
+// License 1.0.0. Romzeta comes with NO WARRANTY. See the LICENSE file or
+// <https://polyformproject.org/licenses/noncommercial/1.0.0> for details.
 
-//! Shared active-game lease helpers for launcher/listener coordination.
+//! Shared active-game lease helpers for keeper/listener coordination.
 
 // ########## ACTIVE GAME LEASE ##########
 
 use std::fs;
 use std::io;
 use std::path::PathBuf;
+use std::time::Duration;
 
-use crate::constants::LEASE_FILE;
+use crate::constants::{LEASE_FILE, LEASE_MAX_AGE_MS};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Lease {
     pub pid: u32,
 }
 
-pub fn leasePath() -> PathBuf {
+fn leasePath() -> PathBuf {
     baseDir().join(LEASE_FILE)
 }
 
@@ -28,15 +29,18 @@ pub fn writeLease(pid: u32) -> io::Result<()> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
-    let mut payload = String::new();
-    payload.push_str("pid=");
-    payload.push_str(&pid.to_string());
-    payload.push('\n');
-    fs::write(path, payload)
+    fs::write(path, format!("pid={pid}\n"))
 }
 
+/// The lease, or `None` when there is none or it went stale — see
+/// [`LEASE_MAX_AGE_MS`].
 pub fn readLease() -> Option<Lease> {
-    let text = fs::read_to_string(leasePath()).ok()?;
+    let path = leasePath();
+    let age = fs::metadata(&path).ok()?.modified().ok()?.elapsed().ok()?;
+    if age > Duration::from_millis(LEASE_MAX_AGE_MS) {
+        return None;
+    }
+    let text = fs::read_to_string(path).ok()?;
     let mut pid = None;
 
     for line in text.lines() {

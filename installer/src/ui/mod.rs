@@ -1,8 +1,8 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // Copyright (C) 2026 da1sh1n
-// This file is part of Romzeta, licensed under the GNU General Public License
-// v3.0 or later. Romzeta comes with ABSOLUTELY NO WARRANTY. See the LICENSE file
-// or <https://www.gnu.org/licenses/> for details.
+// This file is part of Romzeta, licensed under the PolyForm Noncommercial
+// License 1.0.0. Romzeta comes with NO WARRANTY. See the LICENSE file or
+// <https://polyformproject.org/licenses/noncommercial/1.0.0> for details.
 
 //! Draws the wizard frame — header, current screen, footer — and routes to the
 //! per-screen functions. Every screen is a function of `&mut App` and an
@@ -221,7 +221,7 @@ fn footer(app: &mut App, ctx: &egui::Context, ui: &mut egui::Ui) {
 
 fn home(app: &mut App, ui: &mut egui::Ui) {
     ui.label(
-        "A cartridge is an ordinary drive with a marker file on it. Plug one into a PC \
+        "A cartridge is an ordinary drive with Romzeta's signed launcher on it. Plug one into a PC \
          running the listener and its games come up on their own.",
     );
     ui.add_space(16.0);
@@ -379,7 +379,7 @@ fn review(app: &mut App, ui: &mut egui::Ui) {
     }
 
     widgets::heading(ui, "Also written");
-    ui.label("  launcher.exe, catalog.json");
+    ui.label("  launcher.exe, keeper.exe, catalog.json");
     ui.label(
         egui::RichText::new(
             "  the launcher carries the signature that makes this a cartridge — \
@@ -390,8 +390,8 @@ fn review(app: &mut App, ui: &mut egui::Ui) {
     ui.add_space(12.0);
 
     // The free-space check is a precheck, not a guarantee — see
-    // crate::constants::FREE_SPACE_SLACK. A mid-copy failure is still handled, and
-    // rolls the cartridge back.
+    // crate::constants::FREE_SPACE_SLACK. A mid-copy failure is still handled: the
+    // game cut short keeps its folder and ledger for the next run to resume.
     let free = app.volume().map(|v| v.free_bytes).unwrap_or(0);
     ui.label(format!(
         "{} to copy, {} free on the drive.",

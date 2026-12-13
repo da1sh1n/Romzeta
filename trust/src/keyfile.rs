@@ -1,14 +1,16 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // Copyright (C) 2026 da1sh1n
-// This file is part of Romzeta, licensed under the GNU General Public License
-// v3.0 or later. Romzeta comes with ABSOLUTELY NO WARRANTY. See the LICENSE file
-// or <https://www.gnu.org/licenses/> for details.
+// This file is part of Romzeta, licensed under the PolyForm Noncommercial
+// License 1.0.0. Romzeta comes with NO WARRANTY. See the LICENSE file or
+// <https://polyformproject.org/licenses/noncommercial/1.0.0> for details.
 
 //! Reading `keys/*.pub` and generating the `ANCHORS` constant both build
 //! scripts compile in. Shared so the listener, the installer and `xtask` read
 //! the exact same files the exact same way.
 
 #![allow(non_snake_case)] // camelCase functions
+
+use std::path::Path;
 
 // ########## KEY FILES ##########
 
@@ -17,6 +19,13 @@
 /// build `keys/{name}.pub` from it — so this is the one place the pairing is
 /// declared.
 pub const ANCHOR_FILES: &[(&str, &str)] = &[("romzeta", "romzeta.pub"), ("dev", "dev.pub")];
+
+/// Whether a build leaves the `dev` anchor out: a release build on a PC that
+/// also holds the release key. A published binary must not trust the key the
+/// builder signs local experiments with.
+pub fn excludesDev(release: bool, keys: &Path) -> bool {
+    release && keys.join("romzeta.pub").is_file()
+}
 
 /// Pulls the key out of a minisign `.pub` file's text, or `None` if it holds no
 /// key line.

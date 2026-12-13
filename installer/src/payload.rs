@@ -1,18 +1,18 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // Copyright (C) 2026 da1sh1n
-// This file is part of Romzeta, licensed under the GNU General Public License
-// v3.0 or later. Romzeta comes with ABSOLUTELY NO WARRANTY. See the LICENSE file
-// or <https://www.gnu.org/licenses/> for details.
+// This file is part of Romzeta, licensed under the PolyForm Noncommercial
+// License 1.0.0. Romzeta comes with NO WARRANTY. See the LICENSE file or
+// <https://polyformproject.org/licenses/noncommercial/1.0.0> for details.
 
 //! Exposes the bytes `build.rs` embedded — launcher, listener, keeper, seed
-//! config and catalog — and inflates the three compressed binaries, checking
+//! config — and inflates the three compressed binaries, checking
 //! the unpacked length against the size recorded at build time.
 
 // ########## THE EMBEDDED PAYLOAD ##########
 
-// Sizes these unpack back to, written by `build.rs`: `LAUNCHER_BYTES` and
-// `LISTENER_BYTES`. The free-space check needs the real size, and a compressed
-// length does not answer "will this fit on the drive".
+// Sizes these unpack back to, written by `build.rs`: `LAUNCHER_BYTES`,
+// `LISTENER_BYTES` and `KEEPER_BYTES`. The free-space check needs the real
+// size, and a compressed length does not answer "will this fit on the drive".
 include!(concat!(env!("OUT_DIR"), "/sizes.rs"));
 
 // `LAUNCHER_VERSION` and `KEEPER_VERSION`, read by `build.rs` from each crate's
@@ -62,7 +62,7 @@ fn unpack(name: &str, packed: &[u8], expected: u64) -> Result<Vec<u8>, String> {
 /// the build used the escape hatch; every action that would write one of these
 /// checks first and refuses, rather than producing a cartridge with a 0-byte
 /// `launcher.exe` on it.
-pub fn missing() -> Vec<&'static str> {
+fn missing() -> Vec<&'static str> {
     // The packed slots, not the unpacked ones: the escape hatch writes an empty
     // file, and an empty file is not a valid zlib stream, so this has to answer
     // before anything tries to unpack it.

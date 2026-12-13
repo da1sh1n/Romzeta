@@ -1,8 +1,8 @@
 [package]
 name = "xtask"
-version = "0.2.0"
+version = "0.2.1"
 edition = "2024"
-license = "GPL-3.0-or-later"
+license = "PolyForm-Noncommercial-1.0.0"
 publish = false
 
 # Never shipped, never linked into anything that is. This crate exists so that

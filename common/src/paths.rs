@@ -1,16 +1,19 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // Copyright (C) 2026 da1sh1n
-// This file is part of Romzeta, licensed under the GNU General Public License
-// v3.0 or later. Romzeta comes with ABSOLUTELY NO WARRANTY. See the LICENSE file
-// or <https://www.gnu.org/licenses/> for details.
+// This file is part of Romzeta, licensed under the PolyForm Noncommercial
+// License 1.0.0. Romzeta comes with NO WARRANTY. See the LICENSE file or
+// <https://polyformproject.org/licenses/noncommercial/1.0.0> for details.
 
 //! The PC-side folder Romzeta keeps per-user data in: the game lease, the
 //! listener's install and its log. Read with `var_os` rather than `var`,
-//! because a non-UTF-8 profile path is still a usable path.
+//! because a non-UTF-8 profile path is still a usable path. Also how any of
+//! Romzeta's files is replaced without a half-written state.
 
 // ########## THE USER DATA FOLDER ##########
 
-use std::path::PathBuf;
+use std::fs::{self, File};
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
 
 /// `%LOCALAPPDATA%\Romzeta`, or `None` when the environment does not say where
 /// the user's data lives.
@@ -36,4 +39,30 @@ pub fn romzetaDataDir() -> Option<PathBuf> {
                 .join("romzeta")
         }),
     }
+}
+
+// ########## REPLACING A FILE ##########
+
+/// Writes `bytes` to `path` so a reader only ever finds the old file or the
+/// whole new one. A drive pulled mid-write leaves the old file and a stray
+/// `.tmp` beside it, never a truncated original.
+pub fn replaceFile(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let mut temp = path.as_os_str().to_owned();
+    temp.push(".tmp");
+    let temp = PathBuf::from(temp);
+
+    let written = (|| {
+        let mut file = File::create(&temp)?;
+        file.write_all(bytes)?;
+        // On the drive before the rename makes it the real file.
+        file.sync_all()?;
+        drop(file);
+        // Replaces an existing file on Windows too (MoveFileExW, REPLACE_EXISTING).
+        fs::rename(&temp, path)
+    })();
+    if written.is_err() {
+        // The write's own error is the one worth reporting.
+        let _ = fs::remove_file(&temp);
+    }
+    written
 }

@@ -1,8 +1,8 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // Copyright (C) 2026 da1sh1n
-// This file is part of Romzeta, licensed under the GNU General Public License
-// v3.0 or later. Romzeta comes with ABSOLUTELY NO WARRANTY. See the LICENSE file
-// or <https://www.gnu.org/licenses/> for details.
+// This file is part of Romzeta, licensed under the PolyForm Noncommercial
+// License 1.0.0. Romzeta comes with NO WARRANTY. See the LICENSE file or
+// <https://polyformproject.org/licenses/noncommercial/1.0.0> for details.
 
 //! Build script. Reads `keys/romzeta.pub` and `keys/dev.pub` and writes them
 //! into `OUT_DIR` as the `const ANCHORS` this crate compiles in. Both keys
@@ -30,12 +30,17 @@ fn main() {
         std::env::var_os("OUT_DIR").expect("OUT_DIR not set: build.rs was not run by cargo"),
     );
 
+    let release = std::env::var("PROFILE").as_deref() == Ok("release");
+    let skip_dev = trust::keyfile::excludesDev(release, &keys);
     let mut anchors: Vec<(String, String)> = Vec::new();
     for &(name, file) in trust::keyfile::ANCHOR_FILES {
         let path = keys.join(file);
         // Rebuild when a key appears, changes or is deleted — including the
         // "appears" case, which is what happens right after `xtask keygen`.
         println!("cargo::rerun-if-changed={}", path.display());
+        if skip_dev && name == "dev" {
+            continue;
+        }
 
         let Ok(text) = fs::read_to_string(&path) else {
             continue;
@@ -72,4 +77,5 @@ fn main() {
     // from, and the version block's `FileDescription` is what Task Manager
     // shows instead of the bare filename.
     embedResources("Romzeta Listener", Some("assets/listener.ico"));
+    hardenDllSearch();
 }

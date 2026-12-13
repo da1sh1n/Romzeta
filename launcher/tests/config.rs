@@ -1,8 +1,8 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // Copyright (C) 2026 da1sh1n
-// This file is part of Romzeta, licensed under the GNU General Public License
-// v3.0 or later. Romzeta comes with ABSOLUTELY NO WARRANTY. See the LICENSE file
-// or <https://www.gnu.org/licenses/> for details.
+// This file is part of Romzeta, licensed under the PolyForm Noncommercial
+// License 1.0.0. Romzeta comes with NO WARRANTY. See the LICENSE file or
+// <https://polyformproject.org/licenses/noncommercial/1.0.0> for details.
 
 //! Reading and writing `config.toml` without disturbing what a person wrote in
 //! it. The round trip needs a real file, since what is checked is what ends up
@@ -17,7 +17,7 @@ mod common;
 use std::fs;
 
 use common::{Scratch, checks, runTest};
-use launcher::config::{ids, load, store};
+use launcher::config::{ids, load, syncDefaults, writeKey};
 use launcher::constants::DEFAULT_ORDER_MODE;
 
 const HAND_WRITTEN: &str = "\
@@ -41,7 +41,7 @@ fn storing_a_key_leaves_the_rest_of_the_file_alone() {
         let scratch = Scratch::new("config-store-preserves");
         fs::write(scratch.join("config.toml"), HAND_WRITTEN).expect("write config");
 
-        store(scratch.path(), "usage_order", ids(&[2, 1, 0]));
+        writeKey(scratch.path(), "usage_order", ids(&[2, 1, 0]));
         let after = fs::read_to_string(scratch.join("config.toml")).expect("read config");
 
         let mut proved = checks();
@@ -87,7 +87,7 @@ fn storing_a_key_the_file_never_had_appends_it() {
         let scratch = Scratch::new("config-store-appends");
         fs::write(scratch.join("config.toml"), "border_gap = 36\n").expect("write config");
 
-        store(scratch.path(), "order_mode", "alphabetic".into());
+        writeKey(scratch.path(), "order_mode", "alphabetic".into());
         let after = fs::read_to_string(scratch.join("config.toml")).expect("read config");
 
         let mut proved = checks();
@@ -128,6 +128,30 @@ fn a_bad_value_costs_only_that_setting() {
             "the non-id in the list is dropped and the rest kept",
         );
         proved.expect(config.show_captions, "the settings beside them still load");
+        proved.verdict()
+    });
+}
+
+/// The block `syncDefaults` appends is comments, which a later parse does not
+/// see as keys — it must still be appended only once.
+#[test]
+fn defaults_are_documented_once() {
+    runTest(|| {
+        let scratch = Scratch::new("config-sync-once");
+        let path = scratch.join("config.toml");
+        fs::write(&path, "order_mode = \"catalog\"\n").expect("could not write an old config");
+
+        syncDefaults(&path);
+        let once = fs::read_to_string(&path).expect("could not read the config back");
+        syncDefaults(&path);
+        let twice = fs::read_to_string(&path).expect("could not read the config back");
+
+        let mut proved = checks();
+        proved.expect(
+            once.len() > "order_mode = \"catalog\"\n".len(),
+            "the first run documents the missing settings",
+        );
+        proved.expect(once == twice, "the second run adds nothing");
         proved.verdict()
     });
 }

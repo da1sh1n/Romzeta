@@ -1,14 +1,15 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // Copyright (C) 2026 da1sh1n
-// This file is part of Romzeta, licensed under the GNU General Public License
-// v3.0 or later. Romzeta comes with ABSOLUTELY NO WARRANTY. See the LICENSE file
-// or <https://www.gnu.org/licenses/> for details.
+// This file is part of Romzeta, licensed under the PolyForm Noncommercial
+// License 1.0.0. Romzeta comes with NO WARRANTY. See the LICENSE file or
+// <https://polyformproject.org/licenses/noncommercial/1.0.0> for details.
 
 // ########## STARTING A GAME ##########
 
 import { MOVE_MS, OUTRO_MS, MIN_LOADING_MS, TRACK_GAP, setVar } from "./theme.js";
-import { games, send, status_line } from "./dom.js";
+import { games, stored, send, status_line } from "./dom.js";
 import { cards, imgs, isArranging, placeNameplate } from "./cards.js";
+import { applyOrder } from "./row.js";
 
 // One game at a time: while a launch is in flight every other cover is on its
 // way off screen anyway.
@@ -116,6 +117,10 @@ window.__launchOutcome = function (index, ok, message) {
   if (!card) return;
 
   if (ok) {
+    // Rust has moved this game to the front of its usage order; the page's
+    // copy follows, so the row is right when the launcher is brought back.
+    const usage = Array.isArray(stored.usage) ? stored.usage : [];
+    stored.usage = [index, ...usage.filter((id) => id !== index)];
     document.body.classList.add("finishing");
     card.style.transform = card.style.transform + " scale(1.06)";
     // Rust minimizes on its own deadline too, so a hiccup here can never leave
@@ -148,6 +153,7 @@ window.__launchOutcome = function (index, ok, message) {
 window.__launchReset = function () {
   document.body.classList.remove("launching", "finishing");
   unpinCards();
+  applyOrder();
   placeNameplate();
   state = "idle";
 };

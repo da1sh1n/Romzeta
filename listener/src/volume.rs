@@ -1,8 +1,8 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // Copyright (C) 2026 da1sh1n
-// This file is part of Romzeta, licensed under the GNU General Public License
-// v3.0 or later. Romzeta comes with ABSOLUTELY NO WARRANTY. See the LICENSE file
-// or <https://www.gnu.org/licenses/> for details.
+// This file is part of Romzeta, licensed under the PolyForm Noncommercial
+// License 1.0.0. Romzeta comes with NO WARRANTY. See the LICENSE file or
+// <https://polyformproject.org/licenses/noncommercial/1.0.0> for details.
 
 //! Handles one volume: verify its launcher, compare project versions, start it.
 //! Logs the reason on every path out.
@@ -108,16 +108,19 @@ pub fn handleVolume(root: &Path, log: &Log, announce: Announce) -> Outcome {
             log.line(&format!(
                 "{} verified: {} launcher {theirs}, signed by the {} key",
                 root.display(),
-                crate::constants::LAUNCHER_NAME,
+                common::cartridge::LAUNCHER_NAME,
                 launcher.anchor
             ));
         }
+        // Genuine but unreadable: whether it can work with this listener is
+        // unknown, so it is not started.
         None => {
             log.line(&format!(
-                "{} launcher's signature carries no usable version ({:?}); starting it anyway",
+                "{} ignored: launcher's signature carries no usable version ({:?})",
                 root.display(),
                 launcher.version
             ));
+            return Outcome::Ignored;
         }
     }
 

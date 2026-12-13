@@ -39,7 +39,7 @@ The store is the `[achievements]` block in `stats.toml`, not a file of its own. 
       `steam_api64.romzeta-orig.dll` and the shim takes its place. The sync loads that file, so
       without this rule the whole second half is impossible. Never ship Valve's redistributable on
       the cartridge — the game's own copy is already there, and loading it at runtime keeps a
-      proprietary DLL out of a GPL-3 distribution.
+      proprietary DLL out of what Romzeta distributes.
 - [ ] `source` in the store — `steam`, `galaxy`, `eos` or `none`, from the catalog. A Galaxy or EOS
       shim later is then a new marker rather than a store migration.
 

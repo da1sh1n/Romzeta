@@ -1,8 +1,8 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // Copyright (C) 2026 da1sh1n
-// This file is part of Romzeta, licensed under the GNU General Public License
-// v3.0 or later. Romzeta comes with ABSOLUTELY NO WARRANTY. See the LICENSE file
-// or <https://www.gnu.org/licenses/> for details.
+// This file is part of Romzeta, licensed under the PolyForm Noncommercial
+// License 1.0.0. Romzeta comes with NO WARRANTY. See the LICENSE file or
+// <https://polyformproject.org/licenses/noncommercial/1.0.0> for details.
 
 //! The keepalive loop: watches one pid, keeps the cartridge disk from
 //! sleeping while it runs, and clears the shared lease once it's gone.
@@ -12,42 +12,38 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
-use crate::constants::{KEEPALIVE_INTERVAL_MS, PROCESS_CHECK_INTERVAL_MS, logFile};
+use common::cartridge::LOGS_DIR;
+
+use crate::constants::{KEEPALIVE_INTERVAL_MS, LOG_FILE};
 use crate::playtime;
 
 pub fn run(base_dir: &Path, pid: u32, playtime_path: Option<PathBuf>) {
     let mut counter = playtime_path.map(playtime::open);
-    let log_path = base_dir.join(logFile());
-
-    if let Err(error) = common::lease::writeLease(pid) {
-        common::log::appendLine(
-            &log_path,
-            &format!("keeper failed to write global lease for pid {pid}: {error}"),
-        );
-    }
+    let log_path = base_dir.join(LOGS_DIR).join(LOG_FILE);
 
     common::log::appendLine(
         &log_path,
-        &format!(
-            "keeper started for pid {pid} (keepalive={}ms, check={}ms)",
-            KEEPALIVE_INTERVAL_MS, PROCESS_CHECK_INTERVAL_MS
-        ),
+        &format!("keeper started for pid {pid} (keepalive={KEEPALIVE_INTERVAL_MS}ms)"),
     );
 
     let keepalive_tick = Duration::from_millis(KEEPALIVE_INTERVAL_MS);
-    let process_check_tick = Duration::from_millis(PROCESS_CHECK_INTERVAL_MS);
-    let mut next_process_check = Instant::now();
-
-    loop {
-        if Instant::now() >= next_process_check && !common::lease::processExists(pid) {
-            break;
+    let mut lease_failed = false;
+    while common::lease::processExists(pid) {
+        // Every pass, not once: the lease's age is how the listener tells a
+        // live one from one a killed keeper left behind. Logged once.
+        if let Err(error) = common::lease::writeLease(pid)
+            && !lease_failed
+        {
+            lease_failed = true;
+            common::log::appendLine(
+                &log_path,
+                &format!("keeper failed to write global lease for pid {pid}: {error}"),
+            );
         }
-
         keepAlive(base_dir, &mut counter);
         thread::sleep(keepalive_tick);
-        next_process_check += process_check_tick;
     }
 
     if let Err(error) = common::lease::clearLease() {

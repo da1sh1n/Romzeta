@@ -1,8 +1,8 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // Copyright (C) 2026 da1sh1n
-// This file is part of Romzeta, licensed under the GNU General Public License
-// v3.0 or later. Romzeta comes with ABSOLUTELY NO WARRANTY. See the LICENSE file
-// or <https://www.gnu.org/licenses/> for details.
+// This file is part of Romzeta, licensed under the PolyForm Noncommercial
+// License 1.0.0. Romzeta comes with NO WARRANTY. See the LICENSE file or
+// <https://polyformproject.org/licenses/noncommercial/1.0.0> for details.
 
 //! Walks a game folder, rejects executables that are never the game, and scores
 //! the rest so the likeliest can be preselected. The same walk returns the
@@ -10,7 +10,6 @@
 
 // ########## FINDING THE GAME'S EXE ##########
 
-use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -42,8 +41,8 @@ pub struct Scan {
     /// Every file, not just executables — the copy has to move all of it.
     pub total_bytes: u64,
     pub file_count: usize,
-    /// True when the walk stopped early because it was cancelled.
-    pub cancelled: bool,
+    /// For the FAT32 4 GiB check.
+    pub largest_file: u64,
 }
 
 impl Scan {
@@ -75,7 +74,7 @@ pub fn scan(root: &Path, cancel: &AtomicBool) -> Scan {
         candidates: Vec::new(),
         total_bytes: 0,
         file_count: 0,
-        cancelled: false,
+        largest_file: 0,
     };
     walk(root, Path::new(""), 0, cancel, &mut scan);
 
@@ -93,8 +92,7 @@ pub fn scan(root: &Path, cancel: &AtomicBool) -> Scan {
 }
 
 fn walk(dir: &Path, relative: &Path, depth: usize, cancel: &AtomicBool, scan: &mut Scan) {
-    if depth > MAX_DEPTH || cancel.load(Ordering::Relaxed) {
-        scan.cancelled |= cancel.load(Ordering::Relaxed);
+    if cancel.load(Ordering::Relaxed) {
         return;
     }
     let Ok(entries) = std::fs::read_dir(dir) else {
@@ -103,7 +101,6 @@ fn walk(dir: &Path, relative: &Path, depth: usize, cancel: &AtomicBool, scan: &m
 
     for entry in entries.flatten() {
         if cancel.load(Ordering::Relaxed) {
-            scan.cancelled = true;
             return;
         }
         let Ok(kind) = entry.file_type() else {
@@ -125,8 +122,15 @@ fn walk(dir: &Path, relative: &Path, depth: usize, cancel: &AtomicBool, scan: &m
         let bytes = entry.metadata().map(|m| m.len()).unwrap_or(0);
         scan.total_bytes += bytes;
         scan.file_count += 1;
+        scan.largest_file = scan.largest_file.max(bytes);
 
-        if isExecutable(&child) && !isRejected(&child) && bytes >= MIN_PLAUSIBLE_BYTES {
+        // Every file is counted, at any depth, because the copy takes every
+        // one; only the exe search stops at MAX_DEPTH.
+        if depth <= MAX_DEPTH
+            && isExecutable(&child)
+            && !isRejected(&child)
+            && bytes >= MIN_PLAUSIBLE_BYTES
+        {
             scan.candidates.push(Candidate {
                 relative: child,
                 bytes,
@@ -147,7 +151,7 @@ fn isExecutable(relative: &Path) -> bool {
 /// Two kinds of rule, both from `../structure.md`: names that give the file away
 /// (`unins000.exe`, `vcredist_x64.exe`, `UnityCrashHandler64.exe`) and folders
 /// whose entire contents are somebody else's binaries shipped alongside the game.
-pub fn isRejected(relative: &Path) -> bool {
+fn isRejected(relative: &Path) -> bool {
     const REJECTED_DIRS: [&str; 3] = ["redist", "_commonredist", "directx"];
 
     let name = relative
@@ -234,18 +238,4 @@ pub fn defaultName(folder: &Path) -> String {
         .file_name()
         .map(|n| n.to_string_lossy().to_string())
         .unwrap_or_else(|| folder.display().to_string())
-}
-
-/// Names already used on the cartridge, for the duplicate check the games screen
-/// runs before accepting a folder.
-pub fn takenGameIds(entries: &[crate::catalog::Entry]) -> HashSet<String> {
-    entries
-        .iter()
-        .filter_map(|e| {
-            Path::new(&e.exe)
-                .components()
-                .nth(1)
-                .map(|c| c.as_os_str().to_string_lossy().to_string())
-        })
-        .collect()
 }

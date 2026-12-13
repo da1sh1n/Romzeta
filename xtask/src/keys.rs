@@ -1,8 +1,8 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // Copyright (C) 2026 da1sh1n
-// This file is part of Romzeta, licensed under the GNU General Public License
-// v3.0 or later. Romzeta comes with ABSOLUTELY NO WARRANTY. See the LICENSE file
-// or <https://www.gnu.org/licenses/> for details.
+// This file is part of Romzeta, licensed under the PolyForm Noncommercial
+// License 1.0.0. Romzeta comes with NO WARRANTY. See the LICENSE file or
+// <https://polyformproject.org/licenses/noncommercial/1.0.0> for details.
 
 //! Locates the secret signing key, loads it (decrypting only when it is
 //! encrypted), generates new keypairs, and reads the public keys out of
@@ -12,6 +12,7 @@
 
 use std::collections::HashMap;
 use std::fs;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use crate::constants::{KEY_VAR, PASSWORD_VAR};
@@ -46,13 +47,6 @@ pub fn anchors(root: &Path) -> Vec<Anchor> {
             })
         })
         .collect()
-}
-
-/// Pulls the key out of a minisign `.pub` file, or `None` if there is no key
-/// line in it. A thin wrapper over `trust::keyfile::keyLine`, kept here because
-/// this crate's tests and call sites already reach for `keys::base64Line`.
-pub fn base64Line(text: &str) -> Option<String> {
-    trust::keyfile::keyLine(text).map(str::to_string)
 }
 
 // ========== Settings ==========
@@ -202,6 +196,21 @@ pub fn keygen(root: &Path, release: bool) -> Result<(), String> {
         ));
     }
 
+    // Before anything is generated: refusing after the secret key is written
+    // would leave a key on disk that no `.pub` matches.
+    let public_path = root
+        .join("keys")
+        .join(if release { "romzeta.pub" } else { "dev.pub" });
+    if release && public_path.exists() {
+        return Err(format!(
+            "{} already exists.\n\
+             There is only ever one release key: replacing it would orphan every cartridge \
+             already signed with the old one. Generate a dev key instead (drop --release), \
+             or delete it by hand if you truly mean to start over.",
+            public_path.display()
+        ));
+    }
+
     let password = setting(PASSWORD_VAR, &dotenv(root));
     if password.is_none() {
         eprintln!(
@@ -232,21 +241,9 @@ pub fn keygen(root: &Path, release: bool) -> Result<(), String> {
         .to_box(None)
         .map_err(|e| format!("could not serialise the secret key: {e}"))?
         .to_string();
-    fs::write(&secret_path, secret_text)
+    writeSecret(&secret_path, &secret_text)
         .map_err(|e| format!("could not write {}: {e}", secret_path.display()))?;
 
-    let public_path = root
-        .join("keys")
-        .join(if release { "romzeta.pub" } else { "dev.pub" });
-    if release && public_path.exists() {
-        return Err(format!(
-            "{} already exists.\n\
-             There is only ever one release key: replacing it would orphan every cartridge \
-             already signed with the old one. Generate a dev key instead (drop --release), \
-             or delete it by hand if you truly mean to start over.",
-            public_path.display()
-        ));
-    }
     fs::create_dir_all(root.join("keys")).map_err(|e| format!("could not create keys/: {e}"))?;
     let public_text = pair
         .pk
@@ -269,10 +266,23 @@ pub fn keygen(root: &Path, release: bool) -> Result<(), String> {
         }
     );
     println!();
-    println!("{}", base64Line(&public_text).unwrap_or_default());
+    println!(
+        "{}",
+        trust::keyfile::keyLine(&public_text).unwrap_or_default()
+    );
     println!();
     println!("Rebuild for it to take effect: cargo run -p xtask -- release");
     Ok(())
+}
+
+/// Writes the secret key readable by its owner only, and never over a file
+/// that appeared since the `exists` check.
+fn writeSecret(path: &Path, text: &str) -> std::io::Result<()> {
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    options.open(path)?.write_all(text.as_bytes())
 }
 
 /// Refuses a secret key path anywhere under the working tree.

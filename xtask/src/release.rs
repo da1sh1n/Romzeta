@@ -1,8 +1,8 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // Copyright (C) 2026 da1sh1n
-// This file is part of Romzeta, licensed under the GNU General Public License
-// v3.0 or later. Romzeta comes with ABSOLUTELY NO WARRANTY. See the LICENSE file
-// or <https://www.gnu.org/licenses/> for details.
+// This file is part of Romzeta, licensed under the PolyForm Noncommercial
+// License 1.0.0. Romzeta comes with NO WARRANTY. See the LICENSE file or
+// <https://polyformproject.org/licenses/noncommercial/1.0.0> for details.
 
 //! Runs the release sequence: build launcher, listener and keeper, sign them,
 //! build the installer around the signed launcher and listener, sign it, then
@@ -40,15 +40,7 @@ pub fn run(root: &Path, no_keygen: bool) -> Result<(), String> {
     // link steps helps nobody.
     let project_version = manifest::check(root)?;
     let (_, crates) = manifest::read(root)?;
-    // A closure rather than a map: three lookups over six crates is not worth
-    // building an index for, and this keeps `crates` the single source.
-    let version = |name: &str| {
-        crates
-            .iter()
-            .find(|c| c.name == name)
-            .map(|c| c.version.clone())
-            .unwrap_or_default()
-    };
+    let version = |name: &str| manifest::versionOf(&crates, name);
 
     // Loaded before the first build: an encrypted key prompts, and a prompt
     // twenty minutes into a link step is a prompt nobody is sitting there for.
@@ -107,7 +99,12 @@ pub fn run(root: &Path, no_keygen: bool) -> Result<(), String> {
 
     println!();
     println!("project version {project_version} — these four are compatible with each other:");
-    let anchors = keys::anchors(root);
+    // The anchors the release builds above actually baked in.
+    let skip_dev = trust::keyfile::excludesDev(true, &root.join("keys"));
+    let anchors: Vec<_> = keys::anchors(root)
+        .into_iter()
+        .filter(|anchor| !(skip_dev && anchor.name == "dev"))
+        .collect();
     for &name in SHIPPED_CRATES {
         let path = release.join(exe(name));
         // Verifying what we just signed is not ceremony. It is the only thing
@@ -130,7 +127,7 @@ pub fn run(root: &Path, no_keygen: bool) -> Result<(), String> {
     } else {
         println!();
         println!(
-            "Note: keys/dev.pub exists, so listeners built here also trust that key. \
+            "Note: there is no keys/romzeta.pub here, so these were built to trust the dev key. \
              That is expected for local builds and must not be true of anything you publish."
         );
     }

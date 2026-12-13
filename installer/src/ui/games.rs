@@ -1,8 +1,8 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // Copyright (C) 2026 da1sh1n
-// This file is part of Romzeta, licensed under the GNU General Public License
-// v3.0 or later. Romzeta comes with ABSOLUTELY NO WARRANTY. See the LICENSE file
-// or <https://www.gnu.org/licenses/> for details.
+// This file is part of Romzeta, licensed under the PolyForm Noncommercial
+// License 1.0.0. Romzeta comes with NO WARRANTY. See the LICENSE file or
+// <https://polyformproject.org/licenses/noncommercial/1.0.0> for details.
 
 //! Draws the games screen: the cartridge's name, the games already on it, and
 //! the ones being added. A game in either list has the same four things to set,
@@ -14,10 +14,10 @@ use std::path::Path;
 
 use super::widgets;
 use crate::app::{App, Mode};
-use crate::game::{Details, Edit, KeeperState};
+use crate::game::{Details, Edit, KeeperState, LauncherState};
 use crate::steam::Found;
 use crate::version;
-use crate::volume::humanBytes;
+use crate::volume::{humanBytes, maxLabelLen};
 
 use crate::constants::{BAD, STEAMDB_URL};
 
@@ -69,7 +69,7 @@ pub fn screen(app: &mut App, ctx: &egui::Context, ui: &mut egui::Ui) {
 /// the filesystem won't take is reported by the footer, like every other thing
 /// standing between here and Review.
 fn name(app: &mut App, ui: &mut egui::Ui) {
-    let limit = app.volume().map(|v| v.maxLabelLen()).unwrap_or(32);
+    let limit = app.volume().map(|v| maxLabelLen(&v.fs)).unwrap_or(32);
     ui.horizontal(|ui| {
         ui.label("Cartridge name:");
         ui.add(egui::TextEdit::singleline(&mut app.name).desired_width(300.0));
@@ -93,24 +93,27 @@ enum Banner {
     Keeper,
 }
 
-/// Shown when the cartridge's `launcher.exe` or `keeper.exe` states a version
-/// other than the one this installer carries — or, for the keeper, when the
+/// Shown when the cartridge's `launcher.exe` failed its signature check, or it
+/// or `keeper.exe` states a version other than the one this installer carries — or, for the keeper, when the
 /// cartridge predates it and carries none at all. An empty plan cannot reach
 /// Review (`Plan::isEmpty`), so this is the only route to refreshing either on
 /// a cartridge whose games and name are otherwise fine.
 fn staleBanner(app: &mut App, ctx: &egui::Context, ui: &mut egui::Ui, which: Banner) -> Option<()> {
     let message = match which {
-        Banner::Launcher => {
-            let theirs = app.stale_launcher?;
-            let ours = version::bundled().expect(
-                "stale_launcher is only set when both the probe and the bundled version parsed",
-            );
-            format!("This cartridge's launcher is version {theirs}, this installer carries {ours}.")
-        }
+        Banner::Launcher => match app.stale_launcher? {
+            LauncherState::Unverified => "This cartridge's launcher failed its signature check: \
+                it is damaged, unsigned, or signed by a key this installer does not know."
+                .to_string(),
+            LauncherState::Stale(theirs) => {
+                let ours = version::bundled()?;
+                format!(
+                    "This cartridge's launcher is version {theirs}, this installer carries {ours}."
+                )
+            }
+        },
         Banner::Keeper => {
             let state = app.stale_keeper?;
-            let ours = version::bundledKeeper()
-                .expect("stale_keeper is only set when the bundled keeper version parsed");
+            let ours = version::bundledKeeper()?;
             match state {
                 KeeperState::Missing => format!(
                     "This cartridge has no keeper — it predates one. This installer carries \

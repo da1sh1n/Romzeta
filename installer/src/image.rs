@@ -1,8 +1,8 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // Copyright (C) 2026 da1sh1n
-// This file is part of Romzeta, licensed under the GNU General Public License
-// v3.0 or later. Romzeta comes with ABSOLUTELY NO WARRANTY. See the LICENSE file
-// or <https://www.gnu.org/licenses/> for details.
+// This file is part of Romzeta, licensed under the PolyForm Noncommercial
+// License 1.0.0. Romzeta comes with NO WARRANTY. See the LICENSE file or
+// <https://polyformproject.org/licenses/noncommercial/1.0.0> for details.
 
 //! Reads pixel dimensions out of a PNG, WebP, GIF or JPEG header without
 //! decoding the image, and phrases the 2:3 shape warning. The format is decided
@@ -18,7 +18,7 @@ use crate::constants::{HEADER_BYTES, RATIO_TOLERANCE, TARGET_HEIGHT, TARGET_RATI
 
 /// Pixel dimensions of the image at `path`, or `None` if the format isn't one
 /// this recognises.
-pub fn dimensions(path: &Path) -> Option<(u32, u32)> {
+fn dimensions(path: &Path) -> Option<(u32, u32)> {
     let mut header = Vec::new();
     File::open(path)
         .ok()?

@@ -1,8 +1,8 @@
 [package]
 name = "keeper"
-version = "0.3.1"
+version = "0.3.2"
 edition = "2024"
-license = "GPL-3.0-or-later"
+license = "PolyForm-Noncommercial-1.0.0"
 
 # The lease/process-liveness helpers and the AppUserModelID call — the same
 # crate the launcher, listener and installer link, so all four agree on both.

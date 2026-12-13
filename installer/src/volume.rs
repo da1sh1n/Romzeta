@@ -1,8 +1,8 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // Copyright (C) 2026 da1sh1n
-// This file is part of Romzeta, licensed under the GNU General Public License
-// v3.0 or later. Romzeta comes with ABSOLUTELY NO WARRANTY. See the LICENSE file
-// or <https://www.gnu.org/licenses/> for details.
+// This file is part of Romzeta, licensed under the PolyForm Noncommercial
+// License 1.0.0. Romzeta comes with NO WARRANTY. See the LICENSE file or
+// <https://polyformproject.org/licenses/noncommercial/1.0.0> for details.
 
 //! Which drives may become a cartridge: external storage only. The drive
 //! Windows is on and every internal disk are refused.
@@ -39,7 +39,7 @@ include!(concat!(env!("OUT_DIR"), "/trust_anchors.rs"));
 /// **Nothing is executed**: the version comes out of the signed comment, so no
 /// binary off a stranger's USB stick is ever run to find out what it is.
 pub fn attestedLauncher(root: &Path) -> Option<String> {
-    let path = root.join(crate::constants::LAUNCHER_NAME);
+    let path = root.join(common::cartridge::LAUNCHER_NAME);
     trust::verify::verifyFile(&path, ANCHORS, trust::constants::LAUNCHER_ROLE)
         .ok()
         .map(|attested| attested.version)
@@ -51,7 +51,7 @@ pub fn attestedLauncher(root: &Path) -> Option<String> {
 /// keeper existed simply has no file here, which is `None` like every other
 /// case: the caller decides what that means.
 pub fn attestedKeeper(root: &Path) -> Option<String> {
-    let path = root.join(crate::constants::KEEPER_NAME);
+    let path = root.join(common::cartridge::KEEPER_NAME);
     trust::verify::verifyFile(&path, ANCHORS, trust::constants::KEEPER_ROLE)
         .ok()
         .map(|attested| attested.version)
@@ -92,7 +92,7 @@ pub struct Volume {
     /// cartridge's name — the one the installer can change, and the only piece
     /// of a cartridge that lives outside its file layout.
     pub label: String,
-    /// `NTFS`, `exFAT`, `FAT32` — read for [`Volume::maxLabelLen`], since what
+    /// `NTFS`, `exFAT`, `FAT32` — read for [`maxLabelLen`], since what
     /// a label may contain is a property of the filesystem and nothing else.
     pub fs: String,
     /// How the disk underneath is attached — "USB", "NVMe", "SATA". Shown so a
@@ -141,11 +141,6 @@ impl Volume {
         }
         text
     }
-
-    /// How long a name this drive will accept — see [`maxLabelLen`].
-    pub fn maxLabelLen(&self) -> usize {
-        maxLabelLen(&self.fs)
-    }
 }
 
 /// The longest label the filesystem allows, in characters.
@@ -157,6 +152,12 @@ impl Volume {
 /// Guessing low would refuse names that would have worked.
 pub fn maxLabelLen(fs: &str) -> usize {
     if isFat(fs) { 11 } else { 32 }
+}
+
+/// Whether a file of `bytes` fits on this filesystem. FAT and FAT32 stop one
+/// byte short of 4 GiB; exFAT, NTFS and anything unrecognised are not limited.
+pub fn holdsFile(fs: &str, bytes: u64) -> bool {
+    isExfat(fs) || !isFat(fs) || bytes <= u64::from(u32::MAX)
 }
 
 fn isExfat(fs: &str) -> bool {
@@ -228,19 +229,13 @@ pub fn setLabel(root: &Path, name: &str) -> Result<(), String> {
 /// screen with `C:` and every internal disk, rows that exist only to say no. The
 /// explanation moved into one line of prose on the picker itself, which answers
 /// "why isn't my D: drive here?" once instead of once per drive.
-///
-/// [`all`] is the unfiltered view, for the tests that check a drive is refused
-/// for the right reason rather than merely absent.
 pub fn list() -> Vec<Volume> {
-    let mut volumes: Vec<Volume> = all().into_iter().filter(Volume::allowed).collect();
+    let mut volumes: Vec<Volume> = platform::list()
+        .into_iter()
+        .filter(Volume::allowed)
+        .collect();
     volumes.sort_by(|a, b| a.root.cmp(&b.root));
     volumes
-}
-
-/// Every mounted drive, refused ones included, each carrying the
-/// [`Eligibility`] that decided it.
-pub fn all() -> Vec<Volume> {
-    platform::list()
 }
 
 /// Rounded to three significant-ish digits, in the units a drive is sold in

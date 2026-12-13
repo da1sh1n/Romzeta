@@ -1,8 +1,8 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // Copyright (C) 2026 da1sh1n
-// This file is part of Romzeta, licensed under the GNU General Public License
-// v3.0 or later. Romzeta comes with ABSOLUTELY NO WARRANTY. See the LICENSE file
-// or <https://www.gnu.org/licenses/> for details.
+// This file is part of Romzeta, licensed under the PolyForm Noncommercial
+// License 1.0.0. Romzeta comes with NO WARRANTY. See the LICENSE file or
+// <https://polyformproject.org/licenses/noncommercial/1.0.0> for details.
 
 //! Picking a game's transfer up where it stopped: what the ledger promises a
 //! second run may skip, and what it insists on copying again.
@@ -19,8 +19,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use common::{Scratch, checks, runTest};
 use installer::app::{App, Draft, Screen};
-use installer::cartridge::{Plan, PlannedGame};
-use installer::constants::{FREE_SPACE_SLACK, UPLOAD_PROGRESS_FILE};
+use installer::cartridge::{self, Plan, PlannedGame};
+use installer::constants::FREE_SPACE_SLACK;
 use installer::copy;
 use installer::detect::{Candidate, Scan};
 use installer::payload;
@@ -72,9 +72,8 @@ fn never() -> AtomicBool {
 }
 
 fn opened(game_dir: &Path, source: &Path) -> Progress {
-    Progress::prepare(game_dir, UPLOAD_PROGRESS_FILE, source)
-        .expect("the ledger must be laid down");
-    Progress::open(game_dir, UPLOAD_PROGRESS_FILE).expect("the ledger must open")
+    Progress::prepare(game_dir, source).expect("the ledger must be laid down");
+    Progress::open(game_dir).expect("the ledger must open")
 }
 
 /// A drive that would pass every gate `App::plan` and `App::chooseVolume`
@@ -140,7 +139,7 @@ fn readyDraft(
         }],
         total_bytes: 100,
         file_count: 1,
-        cancelled: false,
+        largest_file: 0,
     });
     draft.details.selected = Some(0);
     draft.details.name = name.to_string();
@@ -188,7 +187,7 @@ fn an_interrupted_copy_resumes_from_its_ledger() {
             matches!(stopped, Err(copy::Error::Cancelled)),
             "the first pass is cancelled",
         );
-        let (named, committed) = progress::transferred(&game_dir, UPLOAD_PROGRESS_FILE)
+        let (named, committed) = progress::transferred(&game_dir)
             .expect("the ledger must be readable")
             .expect("the ledger must have a header");
         proved.expect(named == source, "the ledger names the folder being copied");
@@ -253,7 +252,7 @@ fn an_interrupted_copy_resumes_from_its_ledger() {
 
         // The ledger stays: a third run, in a session that knows nothing about
         // either of these two, must still find the game whole.
-        let (_, ended) = progress::transferred(&game_dir, UPLOAD_PROGRESS_FILE)
+        let (_, ended) = progress::transferred(&game_dir)
             .expect("the ledger must be readable")
             .expect("the ledger must have a header");
         proved.expect(
@@ -339,7 +338,7 @@ fn orphans_report_the_folders_a_catalog_does_not_name() {
 
         let mut taken = HashSet::new();
         taken.insert("done".to_string());
-        let mut found = progress::orphans(&root, UPLOAD_PROGRESS_FILE, &taken);
+        let mut found = progress::orphans(&root, &taken);
         found.sort_by(|a, b| a.game_id.cmp(&b.game_id));
 
         let mut proved = checks();
@@ -387,9 +386,8 @@ fn a_ledger_from_another_source_clears_the_folder() {
             .map_err(|e| e.message())
             .expect("the first game must copy");
 
-        Progress::prepare(&game_dir, UPLOAD_PROGRESS_FILE, &second)
-            .expect("a second source must be accepted");
-        let (named, committed) = progress::transferred(&game_dir, UPLOAD_PROGRESS_FILE)
+        Progress::prepare(&game_dir, &second).expect("a second source must be accepted");
+        let (named, committed) = progress::transferred(&game_dir)
             .expect("the ledger must be readable")
             .expect("the ledger must have a header");
 
@@ -420,9 +418,8 @@ fn a_ledger_less_folder_is_cleared_before_it_is_reused() {
         let source = dir.join("install");
         seed(&source);
 
-        Progress::prepare(&game_dir, UPLOAD_PROGRESS_FILE, &source)
-            .expect("prepare must accept a folder with no ledger");
-        let (named, committed) = progress::transferred(&game_dir, UPLOAD_PROGRESS_FILE)
+        Progress::prepare(&game_dir, &source).expect("prepare must accept a folder with no ledger");
+        let (named, committed) = progress::transferred(&game_dir)
             .expect("the ledger must be readable")
             .expect("the ledger must have a header");
 
@@ -462,7 +459,7 @@ fn an_orphans_cover_is_found_in_the_legacy_images_folder_too() {
         let cover = legacy.join("old.png");
         fs::write(&cover, b"cover").expect("could not write a legacy cover");
 
-        let found = progress::orphans(&root, UPLOAD_PROGRESS_FILE, &HashSet::new());
+        let found = progress::orphans(&root, &HashSet::new());
 
         let mut proved = checks();
         proved.expect(found.len() == 1, "the folder is reported");
@@ -535,7 +532,7 @@ fn a_partly_resumed_game_only_asks_for_what_is_left() {
                 }
             },
         );
-        let (_, committed) = progress::transferred(&game_dir, UPLOAD_PROGRESS_FILE)
+        let (_, committed) = progress::transferred(&game_dir)
             .expect("the ledger must be readable")
             .expect("the ledger must have a header");
 
@@ -683,6 +680,89 @@ fn choosing_a_cartridge_offers_its_unfinished_game_back() {
                 .any(|d| d.resume_id.as_deref() == Some("half") && d.source == source),
             "the unfinished folder is offered back as a draft continuing its own source",
         );
+        proved.verdict()
+    });
+}
+
+/// A folder in games/ that no catalog entry or ledger names — put there by
+/// hand — is never handed to a new game, where `Progress::prepare` would clear it.
+#[test]
+fn plan_never_reuses_a_folder_already_in_games() {
+    runTest(|| {
+        let ctx = egui::Context::default();
+        let dir = Scratch::new("resume-hand-copied");
+        let root = dir.join("cartridge");
+        let by_hand = root.join("games").join("game_id").join("save.dat");
+        fs::create_dir_all(by_hand.parent().expect("a parent"))
+            .expect("could not create the hand-copied folder");
+        fs::write(&by_hand, b"precious").expect("could not write the hand-copied file");
+        let source = dir.join("install");
+        seed(&source);
+        let cover = dir.join("cover.png");
+        fs::write(&cover, b"cover").expect("could not write a cover stand-in");
+
+        let mut app = App::new();
+        app.volumes = vec![testVolume(root.clone())];
+        app.target = Some(0);
+        app.name = "CARTRIDGE".into();
+        app.drafts = vec![readyDraft(&ctx, source, "Game Id", None, Some(cover))];
+
+        let plan = app.plan().expect("the draft is ready, the plan must build");
+        let mut proved = checks();
+        proved.expect(
+            plan.add[0].game_id == "game_id_2",
+            "the new game gets a folder of its own",
+        );
+        proved.expect(by_hand.is_file(), "the hand-copied file is untouched");
+        proved.verdict()
+    });
+}
+
+/// A failure on a later game undoes only what the catalog does not name yet:
+/// the cover of a game already written in stays.
+#[test]
+fn a_failed_game_keeps_the_covers_of_games_already_written() {
+    runTest(|| {
+        let dir = Scratch::new("resume-unwind-covers");
+        let root = dir.join("cartridge");
+        let first_source = dir.join("first");
+        seed(&first_source);
+        let first_cover = dir.join("first.png");
+        let second_cover = dir.join("second.png");
+        fs::write(&first_cover, b"first").expect("could not write a cover stand-in");
+        fs::write(&second_cover, b"second").expect("could not write a cover stand-in");
+
+        let game = |source: PathBuf, game_id: &str, image: PathBuf| PlannedGame {
+            source,
+            name: game_id.into(),
+            game_id: game_id.into(),
+            exe_relative: PathBuf::from("a.txt"),
+            image,
+            bytes: TOTAL_BYTES,
+            steam: false,
+            appid: None,
+        };
+        let plan = Plan {
+            root: root.clone(),
+            keep: Vec::new(),
+            remove: Vec::new(),
+            // The second game's folder does not exist, so its copy fails.
+            add: vec![
+                game(first_source, "first", first_cover.clone()),
+                game(dir.join("missing"), "second", second_cover.clone()),
+            ],
+            edit: Vec::new(),
+            label: None,
+        };
+
+        let outcome = cartridge::apply(&plan, &never(), &mut |_| {});
+        let written = root.join(installer::catalog::imagePath("first", &first_cover));
+        let unwound = root.join(installer::catalog::imagePath("second", &second_cover));
+
+        let mut proved = checks();
+        proved.expect(outcome.is_err(), "the second game fails");
+        proved.expect(written.is_file(), "the first game's cover is still there");
+        proved.expect(!unwound.exists(), "the failed game's cover is undone");
         proved.verdict()
     });
 }

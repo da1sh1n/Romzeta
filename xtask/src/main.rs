@@ -1,8 +1,8 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // Copyright (C) 2026 da1sh1n
-// This file is part of Romzeta, licensed under the GNU General Public License
-// v3.0 or later. Romzeta comes with ABSOLUTELY NO WARRANTY. See the LICENSE file
-// or <https://www.gnu.org/licenses/> for details.
+// This file is part of Romzeta, licensed under the PolyForm Noncommercial
+// License 1.0.0. Romzeta comes with NO WARRANTY. See the LICENSE file or
+// <https://polyformproject.org/licenses/noncommercial/1.0.0> for details.
 
 // Romzeta's build tool. Never shipped; nothing it depends on is linked into
 // anything a user runs.
@@ -71,9 +71,17 @@ fn signAll(root: &Path, paths: &[PathBuf]) -> Result<(), String> {
     // Loaded once, outside the loop: an encrypted key would otherwise prompt
     // for its password per file.
     let key = keys::secretKey(root)?;
+    // The same `<role> <version>` comment `release` writes: the listener does
+    // not start a launcher whose version it cannot read.
+    let (_, crates) = manifest::read(root)?;
     for path in paths {
         let role = sign::roleForPath(path)?;
-        sign::sign(path, &key, role)?;
+        let stem = path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or_default();
+        let comment = trust::comment::build(role, &manifest::versionOf(&crates, stem));
+        sign::sign(path, &key, &comment)?;
         println!("signed {}", path.display());
     }
     Ok(())

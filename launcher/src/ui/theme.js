@@ -1,8 +1,8 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // Copyright (C) 2026 da1sh1n
-// This file is part of Romzeta, licensed under the GNU General Public License
-// v3.0 or later. Romzeta comes with ABSOLUTELY NO WARRANTY. See the LICENSE file
-// or <https://www.gnu.org/licenses/> for details.
+// This file is part of Romzeta, licensed under the PolyForm Noncommercial
+// License 1.0.0. Romzeta comes with NO WARRANTY. See the LICENSE file or
+// <https://polyformproject.org/licenses/noncommercial/1.0.0> for details.
 
 // ########## CONFIG TO CSS VARIABLES ##########
 
@@ -12,8 +12,8 @@ const num = (value, fallback) => (Number.isFinite(value) ? value : fallback);
 
 export const setVar = (name, value) => root_style.setProperty(name, value);
 
-// Duplicated from Rust and MUST stay in step: window::size picks the window
-// from these two before this page loads. See src/constants.rs.
+// Passed in from Rust, where window::size already picked the window from
+// these two before this page loads. See src/constants.rs.
 export const PAD = ui.borderGap;
 export const GAP = ui.imageGap;
 
@@ -247,8 +247,8 @@ if (Number.isFinite(ui.coverOpacity)) setVar("--cover-opacity", ui.coverOpacity)
 // Left as two lengths rather than one composed box-shadow: the stylesheet
 // multiplies both by --cover-scale, so the shadow around a cover shrunk for the
 // screen is shrunk with it.
-const shadow_size = num(ui.shadowSize, 24);
-const spread = Math.max(0, Math.min(num(ui.shadowFade, 0), shadow_size));
+const shadow_size = num(ui.shadowSize, 28);
+const spread = Math.max(0, Math.min(num(ui.shadowFade, 2), shadow_size));
 setVar("--shadow-blur", (shadow_size - spread) + "px");
 setVar("--shadow-spread", spread + "px");
 

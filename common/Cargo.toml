@@ -1,8 +1,8 @@
 [package]
 name = "common"
-version = "0.3.0"
+version = "0.3.1"
 edition = "2024"
-license = "GPL-3.0-or-later"
+license = "PolyForm-Noncommercial-1.0.0"
 
 # What all three programs need and none of them owns: log plumbing, UTF-16
 # conversion for Win32, the registry wrapper, and the x.y.z version contract.

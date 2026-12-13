@@ -1,8 +1,8 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // Copyright (C) 2026 da1sh1n
-// This file is part of Romzeta, licensed under the GNU General Public License
-// v3.0 or later. Romzeta comes with ABSOLUTELY NO WARRANTY. See the LICENSE file
-// or <https://www.gnu.org/licenses/> for details.
+// This file is part of Romzeta, licensed under the PolyForm Noncommercial
+// License 1.0.0. Romzeta comes with NO WARRANTY. See the LICENSE file or
+// <https://polyformproject.org/licenses/noncommercial/1.0.0> for details.
 
 //! Win32 plumbing shared by the launcher, listener and keeper: a hidden
 //! top-level window and its message loop, a named-mutex single-instance
@@ -17,7 +17,9 @@ use std::ptr;
 use windows_sys::Win32::Foundation::{
     CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE, HWND, POINT,
 };
-use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows_sys::Win32::System::LibraryLoader::{
+    GetModuleHandleW, LOAD_LIBRARY_SEARCH_SYSTEM32, SetDefaultDllDirectories,
+};
 use windows_sys::Win32::System::Threading::CreateMutexW;
 use windows_sys::Win32::UI::Shell::{
     NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NOTIFYICONDATAW, Shell_NotifyIconW,
@@ -25,8 +27,8 @@ use windows_sys::Win32::UI::Shell::{
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CW_USEDEFAULT, CreatePopupMenu, CreateWindowExW, DestroyMenu, DispatchMessageW,
     GetCursorPos, GetMessageW, IDI_APPLICATION, LoadIconW, MF_STRING, MSG, RegisterClassW,
-    SetForegroundWindow, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, TranslateMessage, WM_APP,
-    WNDCLASSW, WNDPROC, WS_OVERLAPPED,
+    RegisterWindowMessageW, SetForegroundWindow, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu,
+    TranslateMessage, WM_APP, WNDCLASSW, WNDPROC, WS_OVERLAPPED,
 };
 
 use crate::utf16::wide;
@@ -132,6 +134,23 @@ pub enum TrayIcon {
     System,
     /// A `MAKEINTRESOURCE` id into this exe's own resources.
     Resource(*const u16),
+}
+
+/// DLLs this process loads at runtime come from System32 only, never from the
+/// exe's own folder on a cartridge. The load-time half is the linker flag in
+/// `build_support`'s `hardenDllSearch`. A refusal is only possible on a
+/// Windows too old to run Romzeta, so the result is not checked.
+pub fn systemDllsOnly() {
+    unsafe {
+        SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32);
+    }
+}
+
+/// The message Explorer broadcasts when it (re)starts. Every tray icon is gone
+/// by then, so a window that owns one adds it again on this message.
+pub fn taskbarCreated() -> u32 {
+    static MESSAGE: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    *MESSAGE.get_or_init(|| unsafe { RegisterWindowMessageW(wide("TaskbarCreated").as_ptr()) })
 }
 
 /// A tray icon owned by `hwnd`. `Copy` so a window procedure can build one

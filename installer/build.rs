@@ -1,13 +1,13 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // Copyright (C) 2026 da1sh1n
-// This file is part of Romzeta, licensed under the GNU General Public License
-// v3.0 or later. Romzeta comes with ABSOLUTELY NO WARRANTY. See the LICENSE file
-// or <https://www.gnu.org/licenses/> for details.
+// This file is part of Romzeta, licensed under the PolyForm Noncommercial
+// License 1.0.0. Romzeta comes with NO WARRANTY. See the LICENSE file or
+// <https://polyformproject.org/licenses/noncommercial/1.0.0> for details.
 
 #![allow(non_snake_case)] // camelCase functions
 
-//! Build script. Stages the payload — launcher, listener, seed files — into
-//! `OUT_DIR` for `include_bytes!`, deflating the two binaries and verifying
+//! Build script. Stages the payload — launcher, listener, keeper, seed config —
+//! into `OUT_DIR` for `include_bytes!`, deflating the three binaries and verifying
 //! their signatures first. Also writes the trust anchors this crate compiles in.
 
 // ########## STAGING THE PAYLOAD ##########
@@ -89,16 +89,10 @@ fn main() {
 
     // The listener's config.toml used to be here. It has none now — what it
     // trusts is compiled into it, and nothing else in the file was worth a file.
-    let seeds = [
-        (
-            "launcher-config.toml",
-            manifest.join("../launcher/src/config.toml"),
-        ),
-        (
-            "launcher-catalog.json",
-            manifest.join("../launcher/src/catalog.json"),
-        ),
-    ];
+    let seeds = [(
+        "launcher-config.toml",
+        manifest.join("../launcher/src/config.toml"),
+    )];
 
     let optional = env::var_os(OPTIONAL).is_some_and(|v| !v.is_empty());
     let mut missing = Vec::new();
@@ -168,6 +162,7 @@ fn main() {
     stageVersions(&out_dir, &manifest);
     stageTrustAnchors(&out_dir, &manifest);
     embedResources("Romzeta Installer", None);
+    hardenDllSearch();
 }
 
 /// Writes `LAUNCHER_VERSION` and `KEEPER_VERSION`, each read from that crate's
@@ -205,7 +200,7 @@ fn stageVersions(out_dir: &Path, manifest: &Path) {
     }
 }
 
-/// The `--release` output folder holding `launcher.exe` and `listener.exe`.
+/// The `--release` output folder holding the launcher, listener and keeper exes.
 ///
 /// `OUT_DIR` is `<target>/<profile>/build/<crate>-<hash>/out`, so the target
 /// directory is five levels up — which is the only way to find it that survives
@@ -271,11 +266,17 @@ fn checkSignature(binary: &Path, manifest: &Path, role: &str) -> Result<(), Stri
 
 /// The public keys in `keys/`, read the same way `listener/build.rs` reads them.
 fn trustAnchors(manifest: &Path) -> Vec<(String, String)> {
+    let keys = manifest.join("../keys");
+    let skip_dev =
+        trust::keyfile::excludesDev(env::var("PROFILE").as_deref() == Ok("release"), &keys);
     trust::keyfile::ANCHOR_FILES
         .iter()
         .filter_map(|&(name, file)| {
-            let path = manifest.join("../keys").join(file);
+            let path = keys.join(file);
             println!("cargo::rerun-if-changed={}", path.display());
+            if skip_dev && name == "dev" {
+                return None;
+            }
             let text = fs::read_to_string(path).ok()?;
             let key = trust::keyfile::keyLine(&text)?;
             Some((name.to_string(), key.to_string()))

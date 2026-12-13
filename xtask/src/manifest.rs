@@ -1,8 +1,8 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // Copyright (C) 2026 da1sh1n
-// This file is part of Romzeta, licensed under the GNU General Public License
-// v3.0 or later. Romzeta comes with ABSOLUTELY NO WARRANTY. See the LICENSE file
-// or <https://www.gnu.org/licenses/> for details.
+// This file is part of Romzeta, licensed under the PolyForm Noncommercial
+// License 1.0.0. Romzeta comes with NO WARRANTY. See the LICENSE file or
+// <https://polyformproject.org/licenses/noncommercial/1.0.0> for details.
 
 //! Reads the workspace and member manifests, and checks each shipped crate's
 //! major against `project_version`.
@@ -18,6 +18,15 @@ use crate::constants::SHIPPED_CRATES;
 pub struct Crate {
     pub name: String,
     pub version: String,
+}
+
+/// The version of the crate called `name`, or empty when there is none.
+pub fn versionOf(crates: &[Crate], name: &str) -> String {
+    crates
+        .iter()
+        .find(|c| c.name == name)
+        .map(|c| c.version.clone())
+        .unwrap_or_default()
 }
 
 /// Reads the project version from `[workspace.metadata.romzeta]` and every
@@ -39,9 +48,10 @@ pub fn read(root: &Path) -> Result<(u64, Vec<Crate>), String> {
         .and_then(|v| v.get("romzeta"))
         .and_then(|v| v.get("project_version"))
         .and_then(|v| v.as_integer())
+        .and_then(|v| u64::try_from(v).ok())
         .ok_or(
-            "the root Cargo.toml has no [workspace.metadata.romzeta] project_version — \
-             it is the declared truth every crate's major has to match",
+            "the root Cargo.toml has no [workspace.metadata.romzeta] project_version, or it \
+             is negative — it is the declared truth every crate's major has to match",
         )?;
 
     let members = workspace
@@ -79,7 +89,7 @@ pub fn read(root: &Path) -> Result<(u64, Vec<Crate>), String> {
         // back its error instead of a Vec of Results.
         .collect::<Result<Vec<_>, String>>()?;
 
-    Ok((project_version as u64, crates))
+    Ok((project_version, crates))
 }
 
 /// Fails when a shipped crate's major differs from the declared project

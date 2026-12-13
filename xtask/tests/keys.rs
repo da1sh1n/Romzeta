@@ -1,8 +1,8 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // Copyright (C) 2026 da1sh1n
-// This file is part of Romzeta, licensed under the GNU General Public License
-// v3.0 or later. Romzeta comes with ABSOLUTELY NO WARRANTY. See the LICENSE file
-// or <https://www.gnu.org/licenses/> for details.
+// This file is part of Romzeta, licensed under the PolyForm Noncommercial
+// License 1.0.0. Romzeta comes with NO WARRANTY. See the LICENSE file or
+// <https://polyformproject.org/licenses/noncommercial/1.0.0> for details.
 
 //! Where the signing key lives, how it is read, and where it must never be.
 
@@ -17,7 +17,8 @@ use std::fs;
 use std::path::Path;
 
 use common::{Scratch, checks, runTest, verdict};
-use xtask::keys::{base64Line, dotenv, keygen, refuseInsideRepo, secretKey};
+use trust::keyfile::keyLine;
+use xtask::keys::{dotenv, keygen, refuseInsideRepo, secretKey};
 
 /// The `.env` a fixture root produces, for the parser tests.
 fn envFrom(case: &str, text: &str) -> HashMap<String, String> {
@@ -43,7 +44,7 @@ fn reads_the_key_out_of_a_pub_file() {
     runTest(|| {
         let text = "untrusted comment: minisign public key A1B2\nRWQf6LRCGA9i53==\n";
         verdict(
-            base64Line(text).unwrap_or_else(|| "none".to_owned()),
+            keyLine(text).unwrap_or("none").to_owned(),
             "RWQf6LRCGA9i53==",
         )
     });
@@ -55,14 +56,14 @@ fn survives_a_pub_file_someone_edited() {
         // No comment line at all, and trailing blank lines.
         let mut proved = checks();
         proved.expect(
-            base64Line("RWQf6LRCGA9i53==\n\n").as_deref() == Some("RWQf6LRCGA9i53=="),
+            keyLine("RWQf6LRCGA9i53==\n\n") == Some("RWQf6LRCGA9i53=="),
             "a key with no comment still reads",
         );
         proved.expect(
-            base64Line("untrusted comment: only a comment\n").is_none(),
+            keyLine("untrusted comment: only a comment\n").is_none(),
             "a comment on its own is not a key",
         );
-        proved.expect(base64Line("").is_none(), "nor is an empty file");
+        proved.expect(keyLine("").is_none(), "nor is an empty file");
         proved.verdict()
     });
 }

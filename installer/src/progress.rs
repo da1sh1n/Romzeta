@@ -1,8 +1,8 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // Copyright (C) 2026 da1sh1n
-// This file is part of Romzeta, licensed under the GNU General Public License
-// v3.0 or later. Romzeta comes with ABSOLUTELY NO WARRANTY. See the LICENSE file
-// or <https://www.gnu.org/licenses/> for details.
+// This file is part of Romzeta, licensed under the PolyForm Noncommercial
+// License 1.0.0. Romzeta comes with NO WARRANTY. See the LICENSE file or
+// <https://polyformproject.org/licenses/noncommercial/1.0.0> for details.
 
 //! An append-only record of the files a transfer has finished, one per game
 //! folder on the cartridge. A run cut short by the drive dropping off the bus
@@ -26,14 +26,14 @@ use std::path::{Path, PathBuf};
 
 use common::cartridge::{GAMES_DIR, IMAGES_DIR, LEGACY_IMAGES_DIR};
 
-use crate::constants::LEDGER_SEPARATOR;
+use crate::constants::{LEDGER_SEPARATOR, UPLOAD_PROGRESS_FILE};
 
 // ########## RESUMING A TRANSFER ##########
 
 /// The ledger's path on a cartridge. One place, so `transferred` and `open`
 /// cannot drift apart.
-fn ledgerPath(game_dir: &Path, ledger: &str) -> PathBuf {
-    game_dir.join(ledger)
+fn ledgerPath(game_dir: &Path) -> PathBuf {
+    game_dir.join(UPLOAD_PROGRESS_FILE)
 }
 
 /// A file's path relative to the game's root, with `/` as the separator so the
@@ -57,11 +57,8 @@ fn ledgerLine(base: &Path, file: &Path) -> Result<String, String> {
 /// `None` when there is no ledger — a game nothing was interrupted on is the
 /// ordinary case, not a failure — and equally when its header never finished
 /// landing, which cannot be trusted to name a source.
-pub fn transferred(
-    game_dir: &Path,
-    ledger: &str,
-) -> Result<Option<(PathBuf, HashSet<String>)>, String> {
-    let path = ledgerPath(game_dir, ledger);
+pub fn transferred(game_dir: &Path) -> Result<Option<(PathBuf, HashSet<String>)>, String> {
+    let path = ledgerPath(game_dir);
     let text = match fs::read_to_string(&path) {
         Ok(text) => text,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
@@ -93,8 +90,8 @@ pub fn transferred(
 /// resumed copy of this game does not have to move again. `0` for a game that
 /// has never started, which is the ordinary case and leaves a fresh add's
 /// space estimate untouched.
-pub fn transferredBytes(game_dir: &Path, ledger: &str) -> u64 {
-    let Ok(Some((_, committed))) = transferred(game_dir, ledger) else {
+pub fn transferredBytes(game_dir: &Path) -> u64 {
+    let Ok(Some((_, committed))) = transferred(game_dir) else {
         return 0;
     };
     committed
@@ -125,7 +122,7 @@ pub struct Orphan {
 /// ledger remembers about where it came from. `taken` is every game_id the
 /// catalog already accounts for, so a game that finished copying (and so has a
 /// stale ledger beside it) is not reported as unfinished.
-pub fn orphans(root: &Path, ledger: &str, taken: &HashSet<String>) -> Vec<Orphan> {
+pub fn orphans(root: &Path, taken: &HashSet<String>) -> Vec<Orphan> {
     let Ok(entries) = fs::read_dir(root.join(GAMES_DIR)) else {
         return Vec::new();
     };
@@ -137,7 +134,7 @@ pub fn orphans(root: &Path, ledger: &str, taken: &HashSet<String>) -> Vec<Orphan
             if taken.contains(&game_id) {
                 return None;
             }
-            let (source, _) = transferred(&entry.path(), ledger).ok().flatten()?;
+            let (source, _) = transferred(&entry.path()).ok().flatten()?;
             let source = source.is_dir().then_some(source);
             let cover = existingCover(root, &game_id);
             Some(Orphan {
@@ -183,7 +180,7 @@ impl Progress {
     /// A ledger whose header names this same source is left exactly as it is —
     /// its entries are the resume, whether the run that wrote them was cut short
     /// or ran to the end.
-    pub fn prepare(game_dir: &Path, ledger: &str, source: &Path) -> Result<(), String> {
+    pub fn prepare(game_dir: &Path, source: &Path) -> Result<(), String> {
         // Not `display()`, which would happily write a mangled path that a
         // resume then reads back as a different folder.
         let named = source
@@ -192,7 +189,7 @@ impl Progress {
 
         // Not `path.exists()`: a ledger whose header was torn mid-write is
         // present but unusable, and leaving it would fail every later `open`.
-        match transferred(game_dir, ledger)? {
+        match transferred(game_dir)? {
             Some((previous, _)) if previous == Path::new(named) => return Ok(()),
             // The folder holds a copy of a *different* source: two games whose
             // ids collide, one of them since renamed. None of it can be resumed
@@ -212,7 +209,7 @@ impl Progress {
         fs::create_dir_all(game_dir)
             .map_err(|e| format!("Failed to create {}: {}", game_dir.display(), e))?;
 
-        let path = ledgerPath(game_dir, ledger);
+        let path = ledgerPath(game_dir);
         let mut handle = File::create(&path)
             .map_err(|e| format!("Failed to create {}: {}", path.display(), e))?;
         writeln!(handle, "{}\n{}", named, LEDGER_SEPARATOR)
@@ -225,15 +222,15 @@ impl Progress {
     }
 
     /// Opens the ledger `prepare` left, ready to be appended to.
-    pub fn open(game_dir: &Path, ledger: &str) -> Result<Progress, String> {
-        let path = ledgerPath(game_dir, ledger);
+    pub fn open(game_dir: &Path) -> Result<Progress, String> {
+        let path = ledgerPath(game_dir);
         // Not `.create(true)`: the header has to be there already, or the ledger
         // would say a game was started that never was.
         let handle = OpenOptions::new()
             .append(true)
             .open(&path)
             .map_err(|e| format!("Failed to open {}: {}", path.display(), e))?;
-        let Some((source, transferred)) = transferred(game_dir, ledger)? else {
+        let Some((source, transferred)) = transferred(game_dir)? else {
             return Err(format!("{} has no readable header", path.display()));
         };
         Ok(Progress {
@@ -257,7 +254,13 @@ impl Progress {
         let (Ok(there), Ok(here)) = (fs::metadata(destination), fs::metadata(file)) else {
             return Ok(false);
         };
-        Ok(there.len() == here.len())
+        // Size alone misses a source edited in place since the copy. The copy
+        // is newer than the source it was made from; an edited source is not.
+        let copied_after_edit = match (there.modified(), here.modified()) {
+            (Ok(copied), Ok(edited)) => copied >= edited,
+            _ => false,
+        };
+        Ok(there.len() == here.len() && copied_after_edit)
     }
 
     /// Commits `file`: the copy of it on the drive is whole and synced, and a

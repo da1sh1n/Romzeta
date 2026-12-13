@@ -1,8 +1,8 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // Copyright (C) 2026 da1sh1n
-// This file is part of Romzeta, licensed under the GNU General Public License
-// v3.0 or later. Romzeta comes with ABSOLUTELY NO WARRANTY. See the LICENSE file
-// or <https://www.gnu.org/licenses/> for details.
+// This file is part of Romzeta, licensed under the PolyForm Noncommercial
+// License 1.0.0. Romzeta comes with NO WARRANTY. See the LICENSE file or
+// <https://polyformproject.org/licenses/noncommercial/1.0.0> for details.
 
 //! The tray icon shown once a game is up and the launcher window has gone.
 //! Windows-only; there is no fallback for other platforms.
@@ -96,6 +96,16 @@ unsafe extern "system" fn wndProc(
                 WM_RBUTTONUP | WM_CONTEXTMENU => showTrayMenu(hwnd),
                 _ => {}
             }
+            0
+        }
+        // Explorer restarted and took the icon with it, though `icon_present`
+        // still says it is there.
+        message if message == common::win32::taskbarCreated() => {
+            withState(|state| {
+                if state.icon_present {
+                    state.icon_present = state.tray.add(TrayIcon::System, "Romzeta");
+                }
+            });
             0
         }
         _ => unsafe { DefWindowProcW(hwnd, message, wparam, lparam) },

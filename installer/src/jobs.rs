@@ -1,8 +1,8 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // Copyright (C) 2026 da1sh1n
-// This file is part of Romzeta, licensed under the GNU General Public License
-// v3.0 or later. Romzeta comes with ABSOLUTELY NO WARRANTY. See the LICENSE file
-// or <https://www.gnu.org/licenses/> for details.
+// This file is part of Romzeta, licensed under the PolyForm Noncommercial
+// License 1.0.0. Romzeta comes with NO WARRANTY. See the LICENSE file or
+// <https://polyformproject.org/licenses/noncommercial/1.0.0> for details.
 
 //! Turns a user action into a `work::Job`, and reads the finished job back
 //! into `App`'s state.
@@ -10,6 +10,8 @@
 // ########## RUNNING A JOB ##########
 
 use std::path::PathBuf;
+
+use common::cartridge::{KEEPER_NAME, LAUNCHER_NAME};
 
 use crate::app::{App, Screen};
 use crate::cartridge::{self, Failure, Plan};
@@ -78,7 +80,7 @@ impl App {
                     if changed > 0 {
                         done.push(format!("Updated {changed} game(s) already there"));
                     }
-                    done.push("Wrote launcher.exe and catalog.json".into());
+                    done.push("Wrote launcher.exe, keeper.exe and catalog.json".into());
                     done.push("Plug it into a PC running the listener to try it".into());
                     done
                 })
@@ -103,7 +105,7 @@ impl App {
         });
     }
 
-    /// Both job-2 operations are over in well under a second but still go
+    /// These short jobs are over in well under a second but still go
     /// through the worker, so the one Working/Done pair of screens reports every
     /// outcome in the program the same way.
     fn startListenerJob<F>(&mut self, ctx: &egui::Context, title: &str, task: F)
@@ -135,19 +137,12 @@ impl App {
     /// Review (`Plan::isEmpty`), so this is the only route for a cartridge
     /// whose games and name are already correct.
     pub fn updateLauncher(&mut self, ctx: &egui::Context) {
-        let Some(root) = self.volume().map(|v| v.root.clone()) else {
-            return;
-        };
-        self.startListenerJob(ctx, "Updating the launcher", move |report| {
-            // The same gate as a full write, for the same reason: this one goes
-            // straight at the drive. A failure here can land on Done, though —
-            // there is no game list to lose.
-            wake::probe(&root, report)?;
-            let bytes = payload::launcher()?;
-            copy::bytes(&root.join(crate::constants::LAUNCHER_NAME), &bytes)
-                .map_err(|e| e.message())?;
-            Ok(vec!["Updated launcher.exe".into()])
-        });
+        self.updateCartridgeFile(
+            ctx,
+            "Updating the launcher",
+            LAUNCHER_NAME,
+            payload::launcher,
+        );
     }
 
     /// Rewrites just `keeper.exe` on the current cartridge — the keeper
@@ -155,15 +150,29 @@ impl App {
     /// plan cannot reach Review, so a cartridge whose games are already
     /// correct still needs a route to a fresh keeper.
     pub fn updateKeeper(&mut self, ctx: &egui::Context) {
+        self.updateCartridgeFile(ctx, "Updating the keeper", KEEPER_NAME, payload::keeper);
+    }
+
+    /// Unpacks one embedded program and writes it to the current cartridge's
+    /// root as `name`.
+    fn updateCartridgeFile(
+        &mut self,
+        ctx: &egui::Context,
+        title: &'static str,
+        name: &'static str,
+        unpack: fn() -> Result<Vec<u8>, String>,
+    ) {
         let Some(root) = self.volume().map(|v| v.root.clone()) else {
             return;
         };
-        self.startListenerJob(ctx, "Updating the keeper", move |report| {
+        self.startListenerJob(ctx, title, move |report| {
+            // The same gate as a full write, for the same reason: this one goes
+            // straight at the drive. A failure here can land on Done, though —
+            // there is no game list to lose.
             wake::probe(&root, report)?;
-            let bytes = payload::keeper()?;
-            copy::bytes(&root.join(crate::constants::KEEPER_NAME), &bytes)
-                .map_err(|e| e.message())?;
-            Ok(vec!["Updated keeper.exe".into()])
+            let bytes = unpack()?;
+            copy::bytes(&root.join(name), &bytes).map_err(|e| e.message())?;
+            Ok(vec![format!("Updated {name}")])
         });
     }
 
@@ -172,10 +181,10 @@ impl App {
     pub fn pollJob(&mut self, ctx: &egui::Context) {
         let Some(job) = &mut self.job else { return };
         job.poll();
-        if !job.finished() {
+        let Some(job) = self.job.take_if(|job| job.finished()) else {
             return;
-        }
-        let outcome = self.job.take().expect("just checked").outcome;
+        };
+        let outcome = job.outcome;
 
         if let Some(plan) = self.pending.take() {
             match outcome {

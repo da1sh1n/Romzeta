@@ -1,8 +1,8 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // Copyright (C) 2026 da1sh1n
-// This file is part of Romzeta, licensed under the GNU General Public License
-// v3.0 or later. Romzeta comes with ABSOLUTELY NO WARRANTY. See the LICENSE file
-// or <https://www.gnu.org/licenses/> for details.
+// This file is part of Romzeta, licensed under the PolyForm Noncommercial
+// License 1.0.0. Romzeta comes with NO WARRANTY. See the LICENSE file or
+// <https://polyformproject.org/licenses/noncommercial/1.0.0> for details.
 
 //! Every constant the crate owns: the names written onto a cartridge, the
 //! registry paths Windows is addressed by, the weights behind exe detection,
@@ -18,11 +18,6 @@ use windows_sys::Win32::Storage::FileSystem::{
 };
 
 // ========== Writing A Cartridge (cartridge.rs) ==========
-
-/// Re-exported so `crate::constants::LAUNCHER_NAME` / `KEEPER_NAME` keep
-/// resolving for callers outside this block's remit (`volume.rs` and its
-/// tests) — the definitions themselves now live in `common::cartridge`.
-pub use common::cartridge::{KEEPER_NAME, LAUNCHER_NAME};
 
 /// Headroom demanded on top of the measured bytes before a copy is offered.
 ///
@@ -79,8 +74,8 @@ pub const PARTIAL_NAME_BONUS: i64 = 200;
 /// executable cannot outrank a correctly named one at the root.
 pub const MAX_SIZE_SCORE: i64 = 100;
 
-/// Stop walking below this depth. Nothing this deep in a game folder is the
-/// game, and it bounds the scan of a pathological tree.
+/// Executables below this depth are not offered as the game: nothing this deep
+/// in a game folder is it. Files are still counted at any depth.
 pub const MAX_DEPTH: usize = 8;
 
 /// A file this small is a stub or a shim, not a game binary.
@@ -112,12 +107,6 @@ pub const RATIO_TOLERANCE: f64 = 0.02;
 pub const HEADER_BYTES: usize = 64 * 1024;
 
 // ========== Installing The Listener (listener.rs) ==========
-
-pub const EXE_NAME: &str = if cfg!(windows) {
-    "listener.exe"
-} else {
-    "listener"
-};
 
 /// The config file earlier builds wrote. Nothing reads it any more; it is named
 /// here only so an upgrade can clear it away rather than leave a file behind
@@ -264,12 +253,3 @@ pub const KEEPER_EXE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/keeper.e
 /// Seed for a new cartridge's `config.toml` — look and feel only, no key.
 pub const LAUNCHER_CONFIG: &[u8] =
     include_bytes!(concat!(env!("OUT_DIR"), "/launcher-config.toml"));
-
-/// Seed for a cartridge's `catalog.json`. Never read: job 1 writes a catalog
-/// built from the games the user actually chose, and the launcher's seed is an
-/// empty list by design — a launcher must never invent games it can't run, so
-/// there is no example entry here to read the shape off either. Staged only so
-/// the two crates keep pointing at one file.
-#[allow(dead_code)]
-pub const LAUNCHER_CATALOG: &[u8] =
-    include_bytes!(concat!(env!("OUT_DIR"), "/launcher-catalog.json"));

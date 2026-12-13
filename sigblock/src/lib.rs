@@ -1,8 +1,8 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // Copyright (C) 2026 da1sh1n
-// This file is part of Romzeta, licensed under the GNU General Public License
-// v3.0 or later. Romzeta comes with ABSOLUTELY NO WARRANTY. See the LICENSE file
-// or <https://www.gnu.org/licenses/> for details.
+// This file is part of Romzeta, licensed under the PolyForm Noncommercial
+// License 1.0.0. Romzeta comes with NO WARRANTY. See the LICENSE file or
+// <https://polyformproject.org/licenses/noncommercial/1.0.0> for details.
 
 //! Reads and writes the signature block appended past the end of an executable:
 //!
@@ -41,29 +41,37 @@ pub fn split(bytes: &[u8]) -> (&[u8], Option<&str>) {
     let Some(footer_at) = bytes.len().checked_sub(FOOTER_LEN) else {
         return unsigned;
     };
-    let footer = &bytes[footer_at..];
-
-    // Magic first — it is the cheapest way to reject the overwhelming majority.
-    if &footer[6..] != MAGIC {
+    let Some(len) = blockLen(&bytes[footer_at..], footer_at as u64) else {
         return unsigned;
-    }
-    if u16::from_le_bytes([footer[4], footer[5]]) != FORMAT {
-        return unsigned;
-    }
-
-    let len = u32::from_le_bytes([footer[0], footer[1], footer[2], footer[3]]);
-    // Compared as u64, because `as usize` narrows on a 32-bit target: a length
-    // of 2^32 + 8 would wrap to 8 there and sail through the bounds check.
-    if len > MAX_BLOCK_LEN || u64::from(len) > footer_at as u64 {
-        return unsigned;
-    }
-    let signature_at = footer_at - len as usize;
+    };
+    let signature_at = footer_at - len;
 
     // A minisig is text, so a block whose bytes are not UTF-8 was never ours.
     match str::from_utf8(&bytes[signature_at..footer_at]) {
         Ok(signature) => (&bytes[..signature_at], Some(signature)),
         Err(_) => unsigned,
     }
+}
+
+/// The block length a footer declares, or `None` when the footer is not ours,
+/// or asks for more than the cap or than the `footer_at` bytes before it hold.
+/// The one footer check, shared by the in-memory and the on-disk reader.
+fn blockLen(footer: &[u8], footer_at: u64) -> Option<usize> {
+    // Magic first — it is the cheapest way to reject the overwhelming majority.
+    if &footer[6..] != MAGIC {
+        return None;
+    }
+    if u16::from_le_bytes([footer[4], footer[5]]) != FORMAT {
+        return None;
+    }
+
+    let len = u32::from_le_bytes([footer[0], footer[1], footer[2], footer[3]]);
+    // Compared as u64, because `as usize` narrows on a 32-bit target: a length
+    // of 2^32 + 8 would wrap to 8 there and sail through the bounds check.
+    if len > MAX_BLOCK_LEN || u64::from(len) > footer_at {
+        return None;
+    }
+    Some(len as usize)
 }
 
 /// True when `bytes` carries a block at all. Says nothing about whether that
@@ -110,19 +118,7 @@ fn readFooter<F: Read + Seek>(file: &mut F) -> std::io::Result<Option<(u64, usiz
     file.seek(SeekFrom::Start(footer_at))?;
     let mut footer = [0u8; FOOTER_LEN];
     file.read_exact(&mut footer)?;
-
-    // Magic first — it is the cheapest way to reject the overwhelming majority.
-    if &footer[6..] != MAGIC {
-        return Ok(None);
-    }
-    if u16::from_le_bytes([footer[4], footer[5]]) != FORMAT {
-        return Ok(None);
-    }
-    let len = u32::from_le_bytes([footer[0], footer[1], footer[2], footer[3]]);
-    if len > MAX_BLOCK_LEN || u64::from(len) > footer_at {
-        return Ok(None);
-    }
-    Ok(Some((footer_at - u64::from(len), len as usize)))
+    Ok(blockLen(&footer, footer_at).map(|len| (footer_at - len as u64, len)))
 }
 
 // ========== Writing ==========
@@ -153,7 +149,7 @@ pub fn attach(bytes: &[u8], signature: &str) -> Vec<u8> {
 pub mod cli {
     /// This executable's own signature block, or `None` when it has none or
     /// cannot read itself.
-    pub fn ownSignature() -> Option<String> {
+    fn ownSignature() -> Option<String> {
         // Chained `?` on Options: any step failing means "no signature", which
         // is the same answer as an unsigned exe and needs no separate branch.
         let mut file = std::fs::File::open(std::env::current_exe().ok()?).ok()?;

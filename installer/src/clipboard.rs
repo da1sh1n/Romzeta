@@ -1,8 +1,8 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // Copyright (C) 2026 da1sh1n
-// This file is part of Romzeta, licensed under the GNU General Public License
-// v3.0 or later. Romzeta comes with ABSOLUTELY NO WARRANTY. See the LICENSE file
-// or <https://www.gnu.org/licenses/> for details.
+// This file is part of Romzeta, licensed under the PolyForm Noncommercial
+// License 1.0.0. Romzeta comes with NO WARRANTY. See the LICENSE file or
+// <https://polyformproject.org/licenses/noncommercial/1.0.0> for details.
 
 //! Gets and sets clipboard text through Win32. Every failure is silent.
 
@@ -78,7 +78,7 @@ pub fn set(text: &str) {
         return;
     };
 
-    let wide: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
+    let wide = common::utf16::wide(text);
     // Bytes, and the terminator is part of what gets copied.
     let bytes = std::mem::size_of_val(wide.as_slice());
     let block = unsafe { GlobalAlloc(GMEM_MOVEABLE, bytes) };

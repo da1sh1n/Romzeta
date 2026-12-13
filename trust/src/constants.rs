@@ -1,8 +1,8 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // Copyright (C) 2026 da1sh1n
-// This file is part of Romzeta, licensed under the GNU General Public License
-// v3.0 or later. Romzeta comes with ABSOLUTELY NO WARRANTY. See the LICENSE file
-// or <https://www.gnu.org/licenses/> for details.
+// This file is part of Romzeta, licensed under the PolyForm Noncommercial
+// License 1.0.0. Romzeta comes with NO WARRANTY. See the LICENSE file or
+// <https://polyformproject.org/licenses/noncommercial/1.0.0> for details.
 
 //! Every constant the crate owns, in one file. Section headers name the module
 //! each belongs to.
@@ -18,6 +18,13 @@ pub const LAUNCHER_ROLE: &str = "romzeta-launcher";
 pub const LISTENER_ROLE: &str = "romzeta-listener";
 pub const INSTALLER_ROLE: &str = "romzeta-installer";
 pub const KEEPER_ROLE: &str = "romzeta-keeper";
+
+// ========== Reading A Signed File (verify.rs) ==========
+
+/// The largest file `verify` reads into memory. A real launcher is a few MiB;
+/// anything past this is refused before a byte of it is read, so a huge file
+/// on a drive cannot stall or exhaust the listener.
+pub const MAX_SIGNED_BYTES: u64 = 256 * 1024 * 1024;
 
 // ========== Stem -> Role (xtask/src/sign.rs) ==========
 

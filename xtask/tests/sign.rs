@@ -1,8 +1,8 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // Copyright (C) 2026 da1sh1n
-// This file is part of Romzeta, licensed under the GNU General Public License
-// v3.0 or later. Romzeta comes with ABSOLUTELY NO WARRANTY. See the LICENSE file
-// or <https://www.gnu.org/licenses/> for details.
+// This file is part of Romzeta, licensed under the PolyForm Noncommercial
+// License 1.0.0. Romzeta comes with NO WARRANTY. See the LICENSE file or
+// <https://polyformproject.org/licenses/noncommercial/1.0.0> for details.
 
 //! Putting a signature into a file and reading it back, against the real
 //! libraries rather than a stand-in.
@@ -16,7 +16,8 @@ mod common;
 use std::fs;
 
 use common::{Scratch, checks, runTest, verdict};
-use xtask::keys::{Anchor, base64Line};
+use trust::keyfile::keyLine;
+use xtask::keys::Anchor;
 use xtask::sign::{sign, verify};
 
 /// An anchor list holding `pair`'s public half, as a build's baked-in anchors
@@ -24,7 +25,9 @@ use xtask::sign::{sign, verify};
 fn anchors(name: &'static str, pair: &minisign::KeyPair) -> Vec<Anchor> {
     vec![Anchor {
         name,
-        base64: base64Line(&pair.pk.to_box().expect("pk").to_string()).expect("base64 line"),
+        base64: keyLine(&pair.pk.to_box().expect("pk").to_string())
+            .expect("base64 line")
+            .to_string(),
     }]
 }
 

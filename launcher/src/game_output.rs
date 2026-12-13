@@ -1,8 +1,8 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // Copyright (C) 2026 da1sh1n
-// This file is part of Romzeta, licensed under the GNU General Public License
-// v3.0 or later. Romzeta comes with ABSOLUTELY NO WARRANTY. See the LICENSE file
-// or <https://www.gnu.org/licenses/> for details.
+// This file is part of Romzeta, licensed under the PolyForm Noncommercial
+// License 1.0.0. Romzeta comes with NO WARRANTY. See the LICENSE file or
+// <https://polyformproject.org/licenses/noncommercial/1.0.0> for details.
 
 //! Writes `logs/launcher.log` through a small handle, and opens the per-game
 //! `out.log` and `err.log` a launched process is given. Errors are discarded.
@@ -52,7 +52,9 @@ impl Log {
 pub fn gameOutput(base: &Path, game: &Game) -> (Stdio, Stdio) {
     let dir = base
         .join(contract::LOGS_DIR)
-        .join(contract::slug(&game.name));
+        // The folder the game lives in, not its display name: two names can
+        // slug alike, and a rename would strand the old logs.
+        .join(contract::slugOf(&game.exe).unwrap_or_else(|| contract::slug(&game.name)));
     if fs::create_dir_all(&dir).is_err() {
         return (Stdio::null(), Stdio::null());
     }

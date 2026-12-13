@@ -1,8 +1,8 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // Copyright (C) 2026 da1sh1n
-// This file is part of Romzeta, licensed under the GNU General Public License
-// v3.0 or later. Romzeta comes with ABSOLUTELY NO WARRANTY. See the LICENSE file
-// or <https://www.gnu.org/licenses/> for details.
+// This file is part of Romzeta, licensed under the PolyForm Noncommercial
+// License 1.0.0. Romzeta comes with NO WARRANTY. See the LICENSE file or
+// <https://polyformproject.org/licenses/noncommercial/1.0.0> for details.
 
 //! Which drives may be written to, and what makes one a cartridge already.
 
@@ -14,9 +14,9 @@ mod common;
 
 use std::fs;
 
+use ::common::cartridge::LAUNCHER_NAME;
 use common::{Scratch, checks, runTest};
-use installer::constants::LAUNCHER_NAME;
-use installer::volume::{ANCHORS, attestedLauncher};
+use installer::volume::{ANCHORS, attestedLauncher, holdsFile};
 
 /// The build carries at least one usable anchor. Same assertion as the
 /// listener's `this_build_has_something_to_trust` — the two must agree, or a
@@ -134,6 +134,24 @@ fn nothing_internal_is_ever_allowed() {
                 );
             }
         }
+        proved.verdict()
+    });
+}
+
+/// FAT and FAT32 cannot hold a file of 4 GiB or more; nothing else here is limited.
+#[test]
+fn only_fat32_refuses_a_4_gib_file() {
+    runTest(|| {
+        let four_gib = u64::from(u32::MAX) + 1;
+        let mut proved = checks();
+        proved.expect(!holdsFile("FAT32", four_gib), "FAT32 refuses 4 GiB");
+        proved.expect(!holdsFile("FAT", four_gib), "and so does FAT");
+        proved.expect(
+            holdsFile("FAT32", u64::from(u32::MAX)),
+            "one byte less fits",
+        );
+        proved.expect(holdsFile("exFAT", four_gib), "exFAT takes it");
+        proved.expect(holdsFile("NTFS", four_gib), "and NTFS");
         proved.verdict()
     });
 }

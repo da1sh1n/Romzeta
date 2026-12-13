@@ -21,6 +21,11 @@
     .\build.ps1
 .EXAMPLE
     .\build.ps1 -Clean
+.NOTES
+    SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+    Copyright (C) 2026 da1sh1n
+    Part of Romzeta, licensed under the PolyForm Noncommercial License 1.0.0.
+    No warranty. See the LICENSE file.
 #>
 [CmdletBinding()]
 param(

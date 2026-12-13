@@ -1,8 +1,8 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // Copyright (C) 2026 da1sh1n
-// This file is part of Romzeta, licensed under the GNU General Public License
-// v3.0 or later. Romzeta comes with ABSOLUTELY NO WARRANTY. See the LICENSE file
-// or <https://www.gnu.org/licenses/> for details.
+// This file is part of Romzeta, licensed under the PolyForm Noncommercial
+// License 1.0.0. Romzeta comes with NO WARRANTY. See the LICENSE file or
+// <https://polyformproject.org/licenses/noncommercial/1.0.0> for details.
 
 //! Resolves the desktop's UI font through the registry, reads the face file off
 //! disk, and builds the egui font definitions. Falls back to Ubuntu-Light.
@@ -97,9 +97,7 @@ fn messageFontFace() -> Option<String> {
         return None;
     }
 
-    let name = &metrics.lfMessageFont.lfFaceName;
-    let end = name.iter().position(|c| *c == 0).unwrap_or(name.len());
-    let face = String::from_utf16_lossy(&name[..end]);
+    let face = common::utf16::fromWide(&metrics.lfMessageFont.lfFaceName);
     (!face.is_empty()).then_some(face)
 }
 

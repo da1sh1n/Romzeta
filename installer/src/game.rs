@@ -1,8 +1,8 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // Copyright (C) 2026 da1sh1n
-// This file is part of Romzeta, licensed under the GNU General Public License
-// v3.0 or later. Romzeta comes with ABSOLUTELY NO WARRANTY. See the LICENSE file
-// or <https://www.gnu.org/licenses/> for details.
+// This file is part of Romzeta, licensed under the PolyForm Noncommercial
+// License 1.0.0. Romzeta comes with NO WARRANTY. See the LICENSE file or
+// <https://polyformproject.org/licenses/noncommercial/1.0.0> for details.
 
 //! One game's editable fields, and whether they are ready: a game on its way
 //! onto a cartridge (`Draft`), one already there (`Edit`), and the fields the
@@ -20,6 +20,17 @@ use crate::detect;
 use crate::image;
 use crate::steam;
 use crate::work::Scanning;
+
+/// Why the games screen would offer to replace `launcher.exe` — see
+/// `App::stale_launcher`.
+#[derive(Clone, Copy)]
+pub enum LauncherState {
+    /// It failed the signature check: damaged, unsigned, or signed by a key
+    /// this installer does not carry. Replaced only when the user says so.
+    Unverified,
+    /// Genuine, but states a version other than `version::bundled()`.
+    Stale(Version),
+}
 
 /// Why the games screen would offer to refresh `keeper.exe` — see
 /// `App::stale_keeper`.
@@ -243,6 +254,14 @@ impl Draft {
             .scan
             .as_ref()
             .map(|s| s.total_bytes)
+            .unwrap_or(0)
+    }
+
+    pub fn largestFile(&self) -> u64 {
+        self.details
+            .scan
+            .as_ref()
+            .map(|s| s.largest_file)
             .unwrap_or(0)
     }
 }

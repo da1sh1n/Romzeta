@@ -1,8 +1,8 @@
 [package]
 name = "installer"
-version = "0.7.0"
+version = "0.7.1"
 edition = "2024"
-license = "GPL-3.0-or-later"
+license = "PolyForm-Noncommercial-1.0.0"
 
 [dependencies]
 # The x.y.z parser and UTF-16 conversion for the Win32 calls, shared with the
@@ -49,9 +49,6 @@ rfd = { version = "0.17.2", default-features = false }
 # is a real (de)serialization, unlike the listener's key-by-key TOML reads.
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.151"
-
-# The launcher's config.toml, which is look and feel only.
-toml = "1.1.4"
 
 # Reading this exe's own signature back out, for `--signature`.
 sigblock = { path = "../sigblock" }

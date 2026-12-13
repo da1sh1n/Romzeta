@@ -1,8 +1,8 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // Copyright (C) 2026 da1sh1n
-// This file is part of Romzeta, licensed under the GNU General Public License
-// v3.0 or later. Romzeta comes with ABSOLUTELY NO WARRANTY. See the LICENSE file
-// or <https://www.gnu.org/licenses/> for details.
+// This file is part of Romzeta, licensed under the PolyForm Noncommercial
+// License 1.0.0. Romzeta comes with NO WARRANTY. See the LICENSE file or
+// <https://polyformproject.org/licenses/noncommercial/1.0.0> for details.
 
 // Entry point. Parses the command line into a `Mode` and dispatches: print a
 // version or signature, run the core once against one volume, or hand off to
@@ -67,7 +67,7 @@ fn main() {
 fn start() -> Log {
     let dir: PathBuf = resolveBaseDir();
     let _ = fs::create_dir_all(&dir);
-    Log::open(Some(log::defaultLogPath(&dir)))
+    Log::open(log::defaultLogPath(&dir))
 }
 
 /// Reads the command line into a `Mode`. `--version`, `--signature` and
@@ -106,7 +106,7 @@ fn mode() -> Mode {
 fn printUsage() {
     println!("romzeta-listener {}", version::own());
     println!();
-    println!("Waits for cartridges and launches their keeper. Run with no");
+    println!("Waits for cartridges and starts their launcher. Run with no");
     println!("arguments to do this; the options below are for diagnostics.");
     println!();
     println!("USAGE:");

@@ -1,8 +1,8 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // Copyright (C) 2026 da1sh1n
-// This file is part of Romzeta, licensed under the GNU General Public License
-// v3.0 or later. Romzeta comes with ABSOLUTELY NO WARRANTY. See the LICENSE file
-// or <https://www.gnu.org/licenses/> for details.
+// This file is part of Romzeta, licensed under the PolyForm Noncommercial
+// License 1.0.0. Romzeta comes with NO WARRANTY. See the LICENSE file or
+// <https://polyformproject.org/licenses/noncommercial/1.0.0> for details.
 
 //! Reads and writes `catalog.json` itself. Each caller keeps its own policy
 //! for what to do with a read that fails — the installer refuses to overwrite
@@ -64,5 +64,5 @@ pub fn read(root: &Path) -> Result<Vec<Entry>, Damage> {
 /// hand on a cartridge that is already made.
 pub fn write(root: &Path, rows: &[Entry]) -> io::Result<()> {
     let json = serde_json::to_string_pretty(rows)?;
-    fs::write(root.join(CATALOG_FILE), json + "\n")
+    crate::paths::replaceFile(&root.join(CATALOG_FILE), (json + "\n").as_bytes())
 }

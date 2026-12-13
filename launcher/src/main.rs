@@ -1,8 +1,8 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // Copyright (C) 2026 da1sh1n
-// This file is part of Romzeta, licensed under the GNU General Public License
-// v3.0 or later. Romzeta comes with ABSOLUTELY NO WARRANTY. See the LICENSE file
-// or <https://www.gnu.org/licenses/> for details.
+// This file is part of Romzeta, licensed under the PolyForm Noncommercial
+// License 1.0.0. Romzeta comes with NO WARRANTY. See the LICENSE file or
+// <https://polyformproject.org/licenses/noncommercial/1.0.0> for details.
 
 // Entry point. Answers `--version` / `--signature`, resolves the content folder
 // and seeds it, takes the single-instance lock when deployed, then hands off to
@@ -37,9 +37,8 @@ fn main() -> wry::Result<()> {
 
     // Single-instance: a named mutex the OS releases when the process dies.
     // Nothing listens on a port.
-    let _instance = match instance::acquire() {
-        Some(guard) => Some(guard),
-        None => return Ok(()),
+    let Some(_instance) = instance::acquire() else {
+        return Ok(());
     };
 
     ui::run(&base_dir)

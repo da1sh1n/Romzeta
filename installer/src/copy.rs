@@ -1,8 +1,8 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // Copyright (C) 2026 da1sh1n
-// This file is part of Romzeta, licensed under the GNU General Public License
-// v3.0 or later. Romzeta comes with ABSOLUTELY NO WARRANTY. See the LICENSE file
-// or <https://www.gnu.org/licenses/> for details.
+// This file is part of Romzeta, licensed under the PolyForm Noncommercial
+// License 1.0.0. Romzeta comes with NO WARRANTY. See the LICENSE file or
+// <https://polyformproject.org/licenses/noncommercial/1.0.0> for details.
 
 //! Copies files and directories in chunks, reporting bytes copied and checking
 //! a cancel flag between chunks.
@@ -157,10 +157,17 @@ fn file(
 /// Writes one embedded payload file. Same error shape as the rest of the copy,
 /// so a failure to write `launcher.exe` reads like any other.
 pub fn bytes(dst: &Path, contents: &[u8]) -> Result<(), Error> {
-    fs::write(dst, contents).map_err(|e| Error::at(dst, e))
+    common::paths::replaceFile(dst, contents).map_err(|e| Error::at(dst, e))
 }
 
-/// Copies a single file (a cover image), reported as one step.
+/// Copies a single file (a cover image). Reports no progress.
 pub fn single(src: &Path, dst: &Path, cancel: &AtomicBool) -> Result<(), Error> {
+    // The cover already on the cartridge, picked again: `File::create` would
+    // empty it before a byte of it was read.
+    if let (Ok(from), Ok(to)) = (fs::canonicalize(src), fs::canonicalize(dst))
+        && from == to
+    {
+        return Ok(());
+    }
     file(src, dst, cancel, &mut |_, _, _| {})
 }

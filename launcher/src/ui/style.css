@@ -1,9 +1,9 @@
 /*
-  SPDX-License-Identifier: GPL-3.0-or-later
+  SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
   Copyright (C) 2026 da1sh1n
-  This file is part of Romzeta, licensed under the GNU General Public License
-  v3.0 or later. Romzeta comes with ABSOLUTELY NO WARRANTY. See the LICENSE file
-  or <https://www.gnu.org/licenses/> for details.
+  This file is part of Romzeta, licensed under the PolyForm Noncommercial
+  License 1.0.0. Romzeta comes with NO WARRANTY. See the LICENSE file or
+  <https://polyformproject.org/licenses/noncommercial/1.0.0> for details.
 
   The launcher's stylesheet, served over app:// alongside index.html and
   app.js. Two values here are duplicated from Rust and MUST stay in step with
@@ -26,7 +26,7 @@
    The font's own documentation: "for pixel-perfect results, set the font size
    to increments of 11px." That is the difference between the face looking
    drawn and looking smeared, so no rule in this file states a font-size of its
-   own — every one is `var(--type-unit)`, which app.js computes from
+   own — every one is `var(--type-unit)`, which theme.js computes from
    devicePixelRatio so the size lands on whole DEVICE pixels. An 11px CSS rule
    is 13.75 device pixels at 125% scaling, and that quarter pixel is all it
    takes. #nameplate is the one exception, and it takes two whole units.
@@ -51,7 +51,7 @@
   color-scheme: dark;
   /* ========== The Palette: 60 / 30 / 10 ==========
      Three colours from config.toml, and two shades worked out from them.
-     app.js sets all of these at startup from window.__UI__; the values
+     theme.js sets all of these at startup from window.__UI__; the values
      here are the same result computed against the default palette, so a
      page that somehow runs without the script still renders. They are not
      independent knobs — editing one by hand only makes it disagree.
@@ -61,7 +61,7 @@
        --accent     10%  fills: the close button, the active order segment
 
      --text and --line are the accent and the secondary lifted just far
-     enough to be readable and visible respectively. See app.js for why
+     enough to be readable and visible respectively. See theme.js for why
      each raw colour cannot do that job itself; the short version is that a
      colour picked to look right as a fill is usually too close to the
      primary to read as small text on it. */
@@ -88,9 +88,9 @@
      because those are the two the cartridge owner has an opinion about. */
   --control-radius: 8px;
   /* Kept as two lengths rather than one composed box-shadow so --cover-scale
-     can multiply them. app.js derives both from shadow_size / shadow_fade. */
-  --shadow-blur: 24px;
-  --shadow-spread: 0px;
+     can multiply them. theme.js derives both from shadow_size / shadow_fade. */
+  --shadow-blur: 26px;
+  --shadow-spread: 2px;
   --overlay-color: rgba(0, 0, 0, 0.45);
   --loading-ring-color: #925e37;
   --loading-text-color: #a17655;
@@ -118,16 +118,16 @@
      the covers' box, so the shadow and the selected cover's lift both fall
      outside it — and the row's viewport has to clip (overflow-x: auto forces
      the other axis to clip with it), which sheared the shadow flat against the
-     cover's edge. app.js sets this from shadow_size; the literal is the default
-     shadow plus the 6px lift. */
-  --cover-room: 32px;
+     cover's edge. theme.js sets this from shadow_size; the literal is the default
+     shadow plus 8px for the lift. */
+  --cover-room: 36px;
   /* Two whole type units plus the leading they need. The name line is the one
      piece of large text in the launcher and always gets both units now — it
      used to be cut from whatever --border-gap had left over, which meant a
      tighter cartridge silently lost a size. */
   --name-band: 28px;
   --loading-text-gap: 12px;
-  /* The type grid — every font-size in this file. app.js overwrites it with the
+  /* The type grid — every font-size in this file. theme.js overwrites it with the
      value that lands on whole device pixels for the display actually in front
      of the user; 11px is what that comes to at 100% scaling, and is here so a
      page that somehow runs without the script is still on the grid. See the
@@ -139,7 +139,7 @@
 }
 
 /* The two rules the ramp can't express as a mix, because they are switches
-   rather than colours. app.js sets data-ink to the direction the ramp runs:
+   rather than colours. theme.js sets data-ink to the direction the ramp runs:
    "light" ink on a dark background, "dark" ink on a light one.
 
    color-scheme drives the engine's own widgets — now just the search box's
@@ -1155,7 +1155,7 @@ body.finishing .card.chosen {
    same time; the chosen cover simply arrives in the middle of the screen
    rather than being watched travelling there. That matters because the page
    drives its own timing off these transitions' durations (MOVE_MS, OUTRO_MS
-   in app.js), and a launch that skipped a step here would be a launch that
+   in theme.js), and a launch that skipped a step here would be a launch that
    never got the window off screen. */
 @media (prefers-reduced-motion: reduce) {
   .card,

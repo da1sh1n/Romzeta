@@ -1,11 +1,11 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // Copyright (C) 2026 da1sh1n
-// This file is part of Romzeta, licensed under the GNU General Public License
-// v3.0 or later. Romzeta comes with ABSOLUTELY NO WARRANTY. See the LICENSE file
-// or <https://www.gnu.org/licenses/> for details.
+// This file is part of Romzeta, licensed under the PolyForm Noncommercial
+// License 1.0.0. Romzeta comes with NO WARRANTY. See the LICENSE file or
+// <https://polyformproject.org/licenses/noncommercial/1.0.0> for details.
 
-//! The worker thread, and how the UI hears from it. Two operations run here:
-//! walking a game folder, and copying one.
+//! The worker thread, and how the UI hears from it. Every slow operation runs
+//! here: walking a game folder, waking and writing a cartridge, listener jobs.
 //!
 //! egui repaints only when something asks it to, so every message is followed
 //! by a `request_repaint` — otherwise the progress bar advances only when the

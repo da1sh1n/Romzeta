@@ -1,8 +1,8 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // Copyright (C) 2026 da1sh1n
-// This file is part of Romzeta, licensed under the GNU General Public License
-// v3.0 or later. Romzeta comes with ABSOLUTELY NO WARRANTY. See the LICENSE file
-// or <https://www.gnu.org/licenses/> for details.
+// This file is part of Romzeta, licensed under the PolyForm Noncommercial
+// License 1.0.0. Romzeta comes with NO WARRANTY. See the LICENSE file or
+// <https://polyformproject.org/licenses/noncommercial/1.0.0> for details.
 
 //! Spawns a game's executable and decides whether it actually came up — via
 //! `WaitForInputIdle` on Windows, or "still alive a moment later" elsewhere —
@@ -166,18 +166,13 @@ fn finishedEarly(base: &Path, game: &Game, status: std::process::ExitStatus, pid
     Outcome::Failed("Failed to start — closed immediately".to_string())
 }
 
-/// `Some(status)` if the process has already exited, `None` if it's running.
-/// A wait error is treated as "running": the game is not the thing at fault.
-fn exited(child: &mut Child) -> Option<std::process::ExitStatus> {
-    child.try_wait().ok().flatten()
-}
-
 /// Polls for `window`, returning early with the exit status if the process dies
 /// inside it and `None` if it's still alive at the end.
 fn outlives(child: &mut Child, window: std::time::Duration) -> Option<std::process::ExitStatus> {
     let deadline = Instant::now() + window;
     loop {
-        if let Some(status) = exited(child) {
+        // A wait error is treated as "running": the game is not the thing at fault.
+        if let Some(status) = child.try_wait().ok().flatten() {
             return Some(status);
         }
         if Instant::now() >= deadline {

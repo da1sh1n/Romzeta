@@ -1,8 +1,8 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // Copyright (C) 2026 da1sh1n
-// This file is part of Romzeta, licensed under the GNU General Public License
-// v3.0 or later. Romzeta comes with ABSOLUTELY NO WARRANTY. See the LICENSE file
-// or <https://www.gnu.org/licenses/> for details.
+// This file is part of Romzeta, licensed under the PolyForm Noncommercial
+// License 1.0.0. Romzeta comes with NO WARRANTY. See the LICENSE file or
+// <https://polyformproject.org/licenses/noncommercial/1.0.0> for details.
 
 //! This crate's end of `testkit`, and the listener's own log opened where it
 //! wants it. Not a test target — a bare `common.rs` here would be compiled
@@ -20,5 +20,5 @@ use listener::log::Log;
 
 /// The listener's log, pointed where testkit keeps this run's copy.
 pub fn appLog() -> Log {
-    Log::open(Some(appLogPath()))
+    Log::open(appLogPath())
 }

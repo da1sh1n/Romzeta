@@ -1,8 +1,8 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // Copyright (C) 2026 da1sh1n
-// This file is part of Romzeta, licensed under the GNU General Public License
-// v3.0 or later. Romzeta comes with ABSOLUTELY NO WARRANTY. See the LICENSE file
-// or <https://www.gnu.org/licenses/> for details.
+// This file is part of Romzeta, licensed under the PolyForm Noncommercial
+// License 1.0.0. Romzeta comes with NO WARRANTY. See the LICENSE file or
+// <https://polyformproject.org/licenses/noncommercial/1.0.0> for details.
 
 //! Resolves the folder holding the cartridge's content, creates the layout on
 //! first run, and seeds `config.toml` and `catalog.json` when absent.
@@ -51,10 +51,8 @@ pub fn ensureLayout(base: &Path) -> Result<(), String> {
         contract::IMAGES_DIR,
         contract::WEBVIEW_CACHE_DIR,
     ] {
-        if let Err(error) = fs::create_dir_all(base.join(sub))
-            && first_problem.is_none()
-        {
-            first_problem = Some(format!("could not create {sub}/: {error}"));
+        if let Err(error) = fs::create_dir_all(base.join(sub)) {
+            first_problem.get_or_insert(format!("could not create {sub}/: {error}"));
         }
     }
 
@@ -65,20 +63,16 @@ pub fn ensureLayout(base: &Path) -> Result<(), String> {
     // setting that didn't exist when this file was written — see its doc
     // comment.
     let config_path = base.join(contract::CONFIG_FILE);
-    if let Err(problem) = seedIfMissing(&config_path, DEFAULT_CONFIG)
-        && first_problem.is_none()
-    {
-        first_problem = Some(problem);
+    if let Err(problem) = seedIfMissing(&config_path, DEFAULT_CONFIG) {
+        first_problem.get_or_insert(problem);
     }
     // A no-op for a config.toml that seedIfMissing just wrote fresh (it
     // already has every key); this is what catches up one written before
     // some setting existed.
     crate::config::syncDefaults(&config_path);
 
-    if let Err(problem) = seedIfMissing(&base.join(contract::CATALOG_FILE), DEFAULT_CATALOG)
-        && first_problem.is_none()
-    {
-        first_problem = Some(problem);
+    if let Err(problem) = seedIfMissing(&base.join(contract::CATALOG_FILE), DEFAULT_CATALOG) {
+        first_problem.get_or_insert(problem);
     }
 
     match first_problem {
@@ -93,6 +87,6 @@ fn seedIfMissing(path: &Path, contents: &str) -> Result<(), String> {
     if path.exists() {
         return Ok(());
     }
-    fs::write(path, contents)
+    common::paths::replaceFile(path, contents.as_bytes())
         .map_err(|error| format!("could not write {}: {error}", path.display()))
 }

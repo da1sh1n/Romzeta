@@ -1,8 +1,8 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // Copyright (C) 2026 da1sh1n
-// This file is part of Romzeta, licensed under the GNU General Public License
-// v3.0 or later. Romzeta comes with ABSOLUTELY NO WARRANTY. See the LICENSE file
-// or <https://www.gnu.org/licenses/> for details.
+// This file is part of Romzeta, licensed under the PolyForm Noncommercial
+// License 1.0.0. Romzeta comes with NO WARRANTY. See the LICENSE file or
+// <https://polyformproject.org/licenses/noncommercial/1.0.0> for details.
 
 //! Verifies `<root>/launcher.exe` against the anchors compiled into this build,
 //! holding the file open while it is checked, and phrases the refusal when it
@@ -26,7 +26,7 @@ include!(concat!(env!("OUT_DIR"), "/trust_anchors.rs"));
 /// A launcher that verified, what vouched for it, and what it says it is.
 pub struct Trusted {
     pub path: PathBuf,
-    /// Which baked-in key accepted it — `release` or `dev`.
+    /// Which baked-in key accepted it — `romzeta` or `dev`.
     pub anchor: String,
     /// The `x.y.z` from the signed comment. Authenticated, so it is the
     /// launcher's version without the launcher having been asked.
@@ -92,7 +92,7 @@ impl Refusal {
                 It is genuine, but it is not the program that starts a cartridge."
             ),
         };
-        Some(reason.to_string())
+        Some(reason)
     }
 }
 

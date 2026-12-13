@@ -1,8 +1,8 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // Copyright (C) 2026 da1sh1n
-// This file is part of Romzeta, licensed under the GNU General Public License
-// v3.0 or later. Romzeta comes with ABSOLUTELY NO WARRANTY. See the LICENSE file
-// or <https://www.gnu.org/licenses/> for details.
+// This file is part of Romzeta, licensed under the PolyForm Noncommercial
+// License 1.0.0. Romzeta comes with NO WARRANTY. See the LICENSE file or
+// <https://polyformproject.org/licenses/noncommercial/1.0.0> for details.
 
 //! The Windows trigger: a hidden top-level window and a message loop blocked in
 //! `GetMessage`, waiting for `WM_DEVICECHANGE`. Also owns the tray icon, its
@@ -51,7 +51,7 @@ impl State {
     /// the spawned process reaches its own `instance::acquire`.
     fn launchPending(&self) -> bool {
         let window = Duration::from_millis(LAUNCH_GRACE_MILLISECONDS);
-        !window.is_zero() && matches!(self.launched, Some(at) if at.elapsed() < window)
+        matches!(self.launched, Some(at) if at.elapsed() < window)
     }
 
     /// Opens the grace window. Only a volume that really produced a launcher
@@ -95,10 +95,7 @@ pub fn run(log: Log) {
         return;
     };
 
-    // A courtesy, not a requirement: a cartridge is still launched without one.
-    if !Tray::new(hwnd).add(TrayIcon::Resource(TRAY_ICON_RESOURCE), "Romzeta Listener") {
-        logLine("failed to add the tray icon; continuing without one");
-    }
+    addTrayIcon(hwnd);
 
     // After the window exists, so an arrival mid-sweep is queued rather than
     // missed. The launcher check then stops it re-launching what the sweep caught.
@@ -157,6 +154,11 @@ unsafe extern "system" fn wndProc(
             unsafe { PostQuitMessage(0) };
             0
         }
+        // Explorer restarted and took every tray icon with it.
+        message if message == common::win32::taskbarCreated() => {
+            addTrayIcon(hwnd);
+            0
+        }
         _ => unsafe { DefWindowProcW(hwnd, message, wparam, lparam) },
     }
 }
@@ -175,25 +177,33 @@ fn showTrayMenu(hwnd: HWND) {
     }
 }
 
+/// A courtesy, not a requirement: a cartridge is still launched without one.
+fn addTrayIcon(hwnd: HWND) {
+    if !Tray::new(hwnd).add(TrayIcon::Resource(TRAY_ICON_RESOURCE), "Romzeta Listener") {
+        logLine("failed to add the tray icon; continuing without one");
+    }
+}
+
 /// Opens the log with whatever the user has associated with `.log` files.
 fn openLogFile() {
-    withState(|state| {
-        let Some(path) = state.log.path() else {
-            return;
-        };
-        let verb = wide("open");
-        let file = wide(&path.to_string_lossy());
-        unsafe {
-            ShellExecuteW(
-                ptr::null_mut(),
-                verb.as_ptr(),
-                file.as_ptr(),
-                ptr::null(),
-                ptr::null(),
-                SW_SHOWNORMAL,
-            );
-        }
-    });
+    // Copied out first: ShellExecuteW can show an error dialog, and the
+    // messages it pumps meanwhile reach `withState` again.
+    let Some(path) = withState(|state| state.log.path().map(|path| path.to_path_buf())).flatten()
+    else {
+        return;
+    };
+    let verb = wide("open");
+    let file = wide(&path.to_string_lossy());
+    unsafe {
+        ShellExecuteW(
+            ptr::null_mut(),
+            verb.as_ptr(),
+            file.as_ptr(),
+            ptr::null(),
+            ptr::null(),
+            SW_SHOWNORMAL,
+        );
+    }
 }
 
 // ========== Device Arrival ==========

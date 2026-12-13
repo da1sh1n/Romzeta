@@ -1,8 +1,8 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // Copyright (C) 2026 da1sh1n
-// This file is part of Romzeta, licensed under the GNU General Public License
-// v3.0 or later. Romzeta comes with ABSOLUTELY NO WARRANTY. See the LICENSE file
-// or <https://www.gnu.org/licenses/> for details.
+// This file is part of Romzeta, licensed under the PolyForm Noncommercial
+// License 1.0.0. Romzeta comes with NO WARRANTY. See the LICENSE file or
+// <https://polyformproject.org/licenses/noncommercial/1.0.0> for details.
 
 //! Writes a plan onto a volume: the label first — nothing else is written yet
 //! to protect — then removals, the edits, `config.toml`, `launcher.exe`,
@@ -20,7 +20,7 @@
 //!   keeper.exe       <- its detached keepalive worker, from the same payload
 //!   config.toml      <- look and feel only
 //!   catalog.json     <- the game list this plan describes
-//!   images/          <- one cover per game
+//!   assets/images/   <- one cover per game
 //!   games/           <- the copied game installs
 //! ```
 
@@ -35,7 +35,7 @@ use common::cartridge as contract;
 
 use crate::app::App;
 use crate::catalog::{self, Entry};
-use crate::constants::{FREE_SPACE_SLACK, UPLOAD_PROGRESS_FILE};
+use crate::constants::FREE_SPACE_SLACK;
 use crate::copy;
 use crate::game::{Draft, Edit};
 use crate::payload;
@@ -140,8 +140,7 @@ impl Plan {
             .iter()
             .map(|g| {
                 let dir = self.root.join(contract::GAMES_DIR).join(&g.game_id);
-                g.bytes
-                    .saturating_sub(progress::transferredBytes(&dir, UPLOAD_PROGRESS_FILE))
+                g.bytes.saturating_sub(progress::transferredBytes(&dir))
             })
             .sum()
     }
@@ -225,6 +224,15 @@ impl App {
         }
         let keep = self.keptEntries();
         let mut taken: HashSet<String> = takenGameIds(&keep);
+        // Every folder already in games/, catalogued or not: one put there by
+        // hand has no ledger, and `Progress::prepare` would clear it.
+        if let Ok(folders) = fs::read_dir(volume.root.join(contract::GAMES_DIR)) {
+            taken.extend(
+                folders
+                    .flatten()
+                    .map(|folder| folder.file_name().to_string_lossy().to_string()),
+            );
+        }
         // Reserved before any fresh slug is minted: a resuming draft's folder
         // is fixed by its ledger, and a new game landing in it by coincidence
         // would mix the two games' files together.
@@ -239,6 +247,14 @@ impl App {
         let mut add = Vec::with_capacity(self.drafts.len());
         for draft in &self.drafts {
             add.push(plannedGame(draft, &mut taken)?);
+            if !crate::volume::holdsFile(&volume.fs, draft.largestFile()) {
+                return Err(format!(
+                    "{} has a file over 4 GiB, which a {} drive cannot hold. Use an exFAT or \
+                     NTFS drive.",
+                    draft.details.name.trim(),
+                    volume.fs
+                ));
+            }
         }
 
         // A game on its way off the cartridge is exempt: whatever its row says,
@@ -438,10 +454,10 @@ pub struct GameProgress {
 /// Applies `plan` to its volume, reporting progress and honouring a cancel.
 ///
 /// The order is the safety property: the label first (nothing else is written
-/// yet to protect), then removals, the edits, `config.toml`, `launcher.exe`,
-/// `catalog.json`, `keeper.exe`, every selected game's cover, and the games
-/// themselves last — the heaviest step and the likeliest to fail, so a failure
-/// there can never undo or hide work already on the drive.
+/// yet to protect), then the edits, `catalog.json`, the removals it no longer
+/// names, `config.toml`, `launcher.exe`, `keeper.exe`, every selected game's
+/// cover, and the games themselves last — the heaviest step and the likeliest
+/// to fail, so a failure there can never undo or hide work already on the drive.
 ///
 /// A game cut short keeps its folder and the ledger beside it
 /// ([`crate::progress`]), which is what lets the next run carry on from the
@@ -476,19 +492,6 @@ pub fn apply(
     for dir in [contract::GAMES_DIR, contract::IMAGES_DIR] {
         fs::create_dir_all(root.join(dir))
             .map_err(|e| format!("{}/ could not be created: {e}", dir))?;
-    }
-
-    // Removals first, so an edit that swaps one game for another has the space
-    // for the new one before any copying starts.
-    for entry in &plan.remove {
-        report(Progress {
-            done,
-            moved,
-            total,
-            label: format!("Removing {}", entry.name),
-            game: None,
-        });
-        removeEntry(root, entry)?;
     }
 
     // Non-resumable artifacts this run created, newest last: covers and edits,
@@ -540,6 +543,22 @@ pub fn apply(
     // appends itself to this list and writes it again.
     let mut written = plan.keep.clone();
     writeCatalog(root, &written)?;
+    // The catalog names the edits' covers now; a later failure must not undo them.
+    created.clear();
+
+    // Only once the catalog has stopped naming them: a run cut short here leaves
+    // files no entry points at, never entries pointing at nothing. Still before
+    // any copy, so the space they free is there for the new games.
+    for entry in &plan.remove {
+        report(Progress {
+            done,
+            moved,
+            total,
+            label: format!("Removing {}", entry.name),
+            game: None,
+        });
+        removeEntry(root, entry)?;
+    }
 
     // Only now, with the catalog naming the new file: a cover deleted before
     // this point is one an entry still points at. Failures are swallowed for
@@ -595,8 +614,8 @@ pub fn apply(
 
         // The folder and its ledger before any bytes move, so an interrupted
         // copy has somewhere to record what it finished.
-        progress::Progress::prepare(&destination, UPLOAD_PROGRESS_FILE, &game.source)?;
-        let mut ledger = progress::Progress::open(&destination, UPLOAD_PROGRESS_FILE)?;
+        progress::Progress::prepare(&destination, &game.source)?;
+        let mut ledger = progress::Progress::open(&destination)?;
 
         // Not pushed onto `created` — a cut-short copy keeps its folder and
         // ledger for the next run to resume. The appid file below isn't
@@ -649,6 +668,9 @@ pub fn apply(
         // a folder no entry names — which is what the next run resumes.
         written.push(game.entry());
         writeCatalog(root, &written)?;
+        // Named by the catalog now, so no longer this run's to undo.
+        let cover = root.join(catalog::imagePath(&game.game_id, &game.image));
+        created.retain(|path| *path != cover);
     }
 
     Ok(())
@@ -681,7 +703,7 @@ pub fn writeLauncherFiles(root: &Path) -> Result<(), String> {
 /// Writes `catalog.json`, naming the file in the error: this happens several
 /// times in one run and "catalog.json" is what tells the user which step it was.
 fn writeCatalog(root: &Path, entries: &[Entry]) -> Result<(), String> {
-    catalog::write(root, entries).map_err(|e| format!("catalog.json: {e}"))
+    common::catalog::write(root, entries).map_err(|e| format!("catalog.json: {e}"))
 }
 
 /// Deletes what's in `created` and returns the message to show. Only ever
@@ -722,5 +744,13 @@ fn removeEntry(root: &Path, entry: &Entry) -> Result<(), String> {
 /// Game ids already in use on the cartridge, so a new game can't be given a
 /// folder name that would land on top of an existing one.
 pub fn takenGameIds(entries: &[Entry]) -> HashSet<String> {
-    crate::detect::takenGameIds(entries)
+    entries
+        .iter()
+        .filter_map(|e| {
+            Path::new(&e.exe)
+                .components()
+                .nth(1)
+                .map(|c| c.as_os_str().to_string_lossy().to_string())
+        })
+        .collect()
 }

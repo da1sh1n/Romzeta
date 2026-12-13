@@ -1,8 +1,8 @@
 [package]
 name = "listener"
-version = "0.5.0"
+version = "0.5.1"
 edition = "2024"
-license = "GPL-3.0-or-later"
+license = "PolyForm-Noncommercial-1.0.0"
 
 [dependencies]
 # Where the signature lives inside launcher.exe. Zero dependencies of its own.
@@ -36,7 +36,6 @@ windows-sys = { version = "0.61.2", features = [
     "Win32_Foundation",
     "Win32_Security",
     "Win32_Storage_FileSystem",              # GetLogicalDrives / GetDriveTypeW
-    "Win32_System_Console",                  # AttachConsole, so --version prints
     "Win32_System_Diagnostics_Debug",        # SetErrorMode
     "Win32_System_Threading",                # OpenMutexW
     "Win32_System_WindowsProgramming",       # DRIVE_* constants

@@ -1,8 +1,8 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // Copyright (C) 2026 da1sh1n
-// This file is part of Romzeta, licensed under the GNU General Public License
-// v3.0 or later. Romzeta comes with ABSOLUTELY NO WARRANTY. See the LICENSE file
-// or <https://www.gnu.org/licenses/> for details.
+// This file is part of Romzeta, licensed under the PolyForm Noncommercial
+// License 1.0.0. Romzeta comes with NO WARRANTY. See the LICENSE file or
+// <https://polyformproject.org/licenses/noncommercial/1.0.0> for details.
 
 //! Every constant the crate owns, in one file. Section headers name the module
 //! each belongs to.
@@ -32,9 +32,14 @@ pub const LAUNCHER_INSTANCE_MUTEX: &str = r"Local\Romzeta.CartridgeLauncher";
 
 // ========== The Game Lease (lease.rs) ==========
 
-/// Name of the file the launcher writes and the listener reads to learn that a
+/// Name of the file the keeper writes and the listener reads to learn that a
 /// game is running.
 pub const LEASE_FILE: &str = "active_game_lease.txt";
+
+/// A lease not rewritten for this long is ignored: its keeper is gone, and the
+/// pid in it may since belong to some other process. The keeper rewrites it
+/// every keepalive pass (10 s), so this is six missed passes.
+pub const LEASE_MAX_AGE_MS: u64 = 60_000;
 
 // ========== The Registry (reg.rs) ==========
 

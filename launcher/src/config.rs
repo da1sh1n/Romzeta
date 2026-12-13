@@ -1,8 +1,8 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // Copyright (C) 2026 da1sh1n
-// This file is part of Romzeta, licensed under the GNU General Public License
-// v3.0 or later. Romzeta comes with ABSOLUTELY NO WARRANTY. See the LICENSE file
-// or <https://www.gnu.org/licenses/> for details.
+// This file is part of Romzeta, licensed under the PolyForm Noncommercial
+// License 1.0.0. Romzeta comes with NO WARRANTY. See the LICENSE file or
+// <https://polyformproject.org/licenses/noncommercial/1.0.0> for details.
 
 //! Reads `config.toml` into a `Config`, key by key, and writes single keys back
 //! without disturbing the rest of the file. Holds the table of every setting,
@@ -11,7 +11,10 @@
 // ########## CONFIG.TOML ##########
 
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+use std::sync::mpsc::{self, Sender};
+use std::thread;
 
 use common::cartridge as contract;
 
@@ -309,13 +312,39 @@ pub fn ids(list: &[usize]) -> toml_edit::Value {
     array.into()
 }
 
+/// Queues [`writeKey`] and returns at once. The window calls this, and a USB
+/// stick that has gone to sleep must not stall it. One writer thread, so the
+/// writes land in the order they were asked for.
+///
+/// shortcut: a change made in the moment before the launcher exits can be
+/// lost, the writer is not waited for; join it on exit if that ever matters.
+pub fn store(base_dir: &Path, key: &str, value: toml_edit::Value) {
+    type Write = (PathBuf, String, toml_edit::Value);
+    static WRITER: OnceLock<Sender<Write>> = OnceLock::new();
+    let writer = WRITER.get_or_init(|| {
+        let (sender, receiver) = mpsc::channel::<Write>();
+        thread::spawn(move || {
+            for (base_dir, key, value) in receiver {
+                writeKey(&base_dir, &key, value);
+            }
+        });
+        sender
+    });
+    if writer
+        .send((base_dir.to_path_buf(), key.to_string(), value))
+        .is_err()
+    {
+        Log::open(base_dir).line(&format!("config writer is gone, {key} not saved"));
+    }
+}
+
 /// Writes one top-level key back to `config.toml` under `base_dir`, leaving
 /// every comment, blank line and unrelated value exactly as it was. Only the
 /// three order keys ever come through here.
 ///
 /// Never fatal, and reported only as a log line: a cartridge can sit on a
 /// write-protected stick.
-pub fn store(base_dir: &Path, key: &str, value: toml_edit::Value) {
+pub fn writeKey(base_dir: &Path, key: &str, value: toml_edit::Value) {
     let log = Log::open(base_dir);
     let path = base_dir.join(contract::CONFIG_FILE);
     let Ok(contents) = fs::read_to_string(&path) else {
@@ -352,7 +381,7 @@ pub fn store(base_dir: &Path, key: &str, value: toml_edit::Value) {
         }
     }
 
-    if let Err(error) = fs::write(&path, doc.to_string()) {
+    if let Err(error) = common::paths::replaceFile(&path, doc.to_string().as_bytes()) {
         log.line(&format!("could not write {key} to config.toml: {error}"));
     }
 }
@@ -372,9 +401,12 @@ pub fn syncDefaults(config_path: &Path) {
         return;
     };
 
+    // A commented line this added on an earlier run is not a key, so it is
+    // looked for as text too — or the block would be appended every launch.
     let missing: Vec<_> = SETTINGS
         .iter()
         .filter(|setting| !table.contains_key(setting.name))
+        .filter(|setting| !contents.contains(&format!("# {} = ", setting.name)))
         .collect();
     if missing.is_empty() {
         return;
@@ -397,7 +429,8 @@ pub fn syncDefaults(config_path: &Path) {
 
     // Appended rather than rewritten, so everything the author wrote above the
     // marker is untouched.
-    if let Err(error) = fs::write(config_path, contents + &addition)
+    if let Err(error) =
+        common::paths::replaceFile(config_path, (contents + &addition).as_bytes())
         // `config_path` is always `base_dir.join(CONFIG_FILE)` — a flat
         // filename — so its parent is the cartridge root `store` logs to.
         && let Some(base_dir) = config_path.parent()

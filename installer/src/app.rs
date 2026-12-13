@@ -1,8 +1,8 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // Copyright (C) 2026 da1sh1n
-// This file is part of Romzeta, licensed under the GNU General Public License
-// v3.0 or later. Romzeta comes with ABSOLUTELY NO WARRANTY. See the LICENSE file
-// or <https://www.gnu.org/licenses/> for details.
+// This file is part of Romzeta, licensed under the PolyForm Noncommercial
+// License 1.0.0. Romzeta comes with NO WARRANTY. See the LICENSE file or
+// <https://polyformproject.org/licenses/noncommercial/1.0.0> for details.
 
 //! Holds the wizard's state: the current screen, the chosen volume, the games
 //! being added or removed, and the running job. `chooseVolume` is where the
@@ -14,12 +14,10 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use common::cartridge as contract;
-use common::version::Version;
 
 use crate::autoplay;
 use crate::cartridge::{self, Failure, Plan};
 use crate::catalog::{self, Entry};
-use crate::constants::UPLOAD_PROGRESS_FILE;
 use crate::detect;
 use crate::listener;
 use crate::progress;
@@ -27,7 +25,7 @@ use crate::version;
 use crate::volume::{self, Volume};
 use crate::work::Job;
 
-pub use crate::game::{Details, Draft, Edit, KeeperState};
+pub use crate::game::{Details, Draft, Edit, KeeperState, LauncherState};
 
 #[derive(PartialEq, Eq, Clone, Copy)]
 pub enum Screen {
@@ -91,12 +89,12 @@ pub struct App {
     /// length as `existing`.
     pub edits: Vec<Option<Edit>>,
 
-    /// Edit mode: set when the cartridge's launcher states a version other than
-    /// `version::bundled()`. `None` covers "not a cartridge", "matches" and
-    /// "carries no readable version" alike — none is a reason to offer an
-    /// update. Read off the verified signature when the volume was picked, so
-    /// there is no pending state and nothing to poll.
-    pub stale_launcher: Option<Version>,
+    /// Edit mode: set when the cartridge's launcher failed its signature check
+    /// or states a version other than `version::bundled()`. `None` covers "not
+    /// a cartridge", "matches" and "carries no readable version" alike. Read
+    /// off the signature when the volume was picked, so there is no pending
+    /// state and nothing to poll.
+    pub stale_launcher: Option<LauncherState>,
     /// The keeper counterpart to `stale_launcher` — also covers a
     /// launcher-carrying cartridge that predates keeper and has none at all.
     pub stale_keeper: Option<KeeperState>,
@@ -228,16 +226,13 @@ impl App {
         // A drive can fail the launcher signature check and still hold real
         // games and a catalog — a run interrupted before it reached
         // `launcher.exe`, or one cut off by a drive fault, both leave exactly
-        // this behind. Repaired silently and treated as a cartridge rather
-        // than offering Create over folders that are already there.
+        // this behind. Treated as a cartridge rather than offering Create over
+        // folders that are already there; its launcher is offered for
+        // replacement, never replaced on a click (it may be signed by a key
+        // this build does not know).
         let repairable = !volume.is_cartridge && hasSalvageableCartridge(&root);
 
         if volume.is_cartridge || repairable {
-            if repairable && let Err(problem) = cartridge::writeLauncherFiles(&root) {
-                self.error = Some(problem);
-                self.target = None;
-                return;
-            }
             self.mode = Mode::Edit;
             match catalog::read(&root) {
                 Ok(entries) => {
@@ -252,7 +247,7 @@ impl App {
                     // ledger and all, so it resumes instead of sitting there
                     // unreachable and unexplained.
                     let mut unresolved = Vec::new();
-                    for orphan in progress::orphans(&root, UPLOAD_PROGRESS_FILE, &taken) {
+                    for orphan in progress::orphans(&root, &taken) {
                         match orphan.source {
                             Some(source) => self.drafts.push(Draft::resuming(
                                 ctx,
@@ -283,13 +278,17 @@ impl App {
                     // installer knows how to write", not "will these two
                     // programs still talk to each other".
                     self.stale_launcher = match (
+                        repairable,
                         volume
                             .launcher_version
                             .as_deref()
                             .and_then(common::version::parse),
                         version::bundled(),
                     ) {
-                        (Some(theirs), Some(ours)) if theirs != ours => Some(theirs),
+                        (true, _, _) => Some(LauncherState::Unverified),
+                        (false, Some(theirs), Some(ours)) if theirs != ours => {
+                            Some(LauncherState::Stale(theirs))
+                        }
                         _ => None,
                     };
                     // Same question for the keeper, plus one launcher_version

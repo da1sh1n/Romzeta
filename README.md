@@ -124,7 +124,7 @@ Romzeta/
   SIGNING.md         The signing scheme, the roles, and the build order
   CLAUDE.md          Repository rules for LLM-assisted work
   README.md          This file
-  LICENSE            GNU GPL v3.0-or-later
+  LICENSE            PolyForm Noncommercial 1.0.0
 ```
 
 ---
@@ -241,6 +241,14 @@ See [installer/structure.md](installer/structure.md) for how it decides all of t
 
 ## License
 
-[GNU GPL v3.0-or-later](LICENSE) © 2026 da1sh1n. Free software: use, study, modify,
-and share it freely. Any fork or modified version must stay open under the same license
-(GPL-3.0-or-later) — the freedom travels with the code.
+[PolyForm Noncommercial 1.0.0](LICENSE) © 2026 da1sh1n. Use, study, modify and share it
+for any noncommercial purpose. Selling it, or using it in a paid product or service, needs
+separate permission from the author.
+
+The license covers everything in this repository, in every folder: code, build scripts,
+docs and the `hardware/` models. The exceptions are third-party files, which keep their own
+terms:
+
+- `launcher/assets/fonts/DepartureMono.woff2` — SIL Open Font License 1.1, see
+  `launcher/licenses/OFL-DepartureMono.txt`
+- `hardware/PH80-583S.step` — the NVMe adapter board, its maker's model

@@ -1,8 +1,8 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // Copyright (C) 2026 da1sh1n
-// This file is part of Romzeta, licensed under the GNU General Public License
-// v3.0 or later. Romzeta comes with ABSOLUTELY NO WARRANTY. See the LICENSE file
-// or <https://www.gnu.org/licenses/> for details.
+// This file is part of Romzeta, licensed under the PolyForm Noncommercial
+// License 1.0.0. Romzeta comes with NO WARRANTY. See the LICENSE file or
+// <https://polyformproject.org/licenses/noncommercial/1.0.0> for details.
 
 //! Resolves where this listener writes its log — beside the exe, or
 //! `%LOCALAPPDATA%\Romzeta` when that is not writable, or nowhere — and holds
@@ -23,11 +23,7 @@ pub struct Log {
 
 impl Log {
     /// Opens (or creates) the log at `path`, creating parent folders as needed.
-    /// `None` means no log at all.
-    pub fn open(path: Option<PathBuf>) -> Log {
-        let Some(path) = path else {
-            return Log { path: None };
-        };
+    pub fn open(path: PathBuf) -> Log {
         // Proved once here, not per line, so an unwritable log costs nothing
         // per device event.
         if common::log::openAppendable(&path) {
@@ -65,18 +61,9 @@ pub fn defaultLogPath(dir: &Path) -> PathBuf {
 
 /// Where the log goes when the folder beside the exe turns out to be
 /// read-only, or when the platform's data folder cannot be named at all.
-#[cfg(windows)]
 fn fallbackLogPath() -> PathBuf {
-    match common::paths::romzetaDataDir() {
-        Some(dir) => dir.join(LOG_FILE),
-        None => env::temp_dir().join("Romzeta").join(LOG_FILE),
-    }
-}
-
-#[cfg(not(windows))]
-fn fallbackLogPath() -> PathBuf {
-    match common::paths::romzetaDataDir() {
-        Some(dir) => dir.join(LOG_FILE),
-        None => env::temp_dir().join("romzeta").join(LOG_FILE),
-    }
+    let temp_name = if cfg!(windows) { "Romzeta" } else { "romzeta" };
+    common::paths::romzetaDataDir()
+        .unwrap_or_else(|| env::temp_dir().join(temp_name))
+        .join(LOG_FILE)
 }

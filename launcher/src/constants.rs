@@ -1,8 +1,8 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // Copyright (C) 2026 da1sh1n
-// This file is part of Romzeta, licensed under the GNU General Public License
-// v3.0 or later. Romzeta comes with ABSOLUTELY NO WARRANTY. See the LICENSE file
-// or <https://www.gnu.org/licenses/> for details.
+// This file is part of Romzeta, licensed under the PolyForm Noncommercial
+// License 1.0.0. Romzeta comes with NO WARRANTY. See the LICENSE file or
+// <https://polyformproject.org/licenses/noncommercial/1.0.0> for details.
 
 //! Every constant the crate owns: the settings table behind `config.toml`, the
 //! defaults it carries, the bounds a config cannot cross, the timings it does
@@ -24,7 +24,7 @@ use crate::config::{Kind, Setting};
 // The toolbar and the name line take no height of their own — they sit INSIDE
 // the top and bottom margins, pinned to the window rather than to the covers.
 // That is what makes the row's box symmetric, and it makes `border_gap` the one
-// knob for every piece of spacing in the window. See src/style.css, which
+// knob for every piece of spacing in the window. See src/ui/style.css, which
 // places both of them.
 //
 // How many games there are decides how WIDE the window is, and nothing else.
@@ -36,7 +36,7 @@ use crate::config::{Kind, Setting};
 // A cover only shrinks for the screen: MAX_HEIGHT_FRACTION when the display is
 // too short for one at native size, and the MIN_VISIBLE_COVERS floor when it is
 // too narrow for three. Whichever bites hardest sets a single scale (≤1) applied
-// to every cover on both axes. The CSS in src/style.css reproduces the same
+// to every cover on both axes. The CSS in src/ui/style.css reproduces the same
 // fit independently, from the window height alone, scaling covers DOWN only.
 //
 // There used to be an IMAGE_WIDTH_FRACTION here — each cover asked for a
@@ -68,7 +68,7 @@ pub const FALLBACK_WINDOW_H: f64 = 800.0;
 
 // ========== Look And Feel (config.rs) ==========
 // Fallbacks for the knobs exposed in config.toml, used when a key is absent or
-// unusable. They match the values baked into src/style.css, so both sides of
+// unusable. They match the values baked into src/ui/style.css, so both sides of
 // the page agree without talking to each other. The seed in src/config.toml is
 // free to ship different values — these are the floor under a config that
 // doesn't mention a setting at all, not the house style. The two spacing values
@@ -92,7 +92,7 @@ pub const FALLBACK_WINDOW_H: f64 = 800.0;
 //   accent     10%  text, the selected cover, the close button
 //
 // Two shades are derived rather than used raw, and both for measured reasons —
-// see the ramp in src/app.js. The accent at full strength is a fine FILL (the
+// see the ramp in src/ui/theme.js. The accent at full strength is a fine FILL (the
 // close square, the active order segment) but fails WCAG AA as body text on a
 // dark primary; text therefore uses it lifted toward the light. Secondary at
 // full strength is nearly invisible as a hairline on primary, so borders use it
@@ -110,8 +110,8 @@ pub const DEFAULT_CORNER_RADIUS: f64 = 14.0; // cover corner rounding
 /// [`crate::window::roundCorners`], which is also where the reason the page
 /// doesn't draw these is written down.
 pub const DEFAULT_WINDOW_CORNER_RADIUS: f64 = 12.0;
-pub const DEFAULT_SHADOW_SIZE: f64 = 24.0; // how far the shadow reaches from the cover
-pub const DEFAULT_SHADOW_FADE: f64 = 0.0; // solid-color reach before it starts fading
+pub const DEFAULT_SHADOW_SIZE: f64 = 28.0; // how far the shadow reaches from the cover
+pub const DEFAULT_SHADOW_FADE: f64 = 2.0; // solid-color reach before it starts fading
 
 // `background_color` and `shadow_color` have no defaults here on purpose. They
 // are the two keys the palette above replaced, and `config::load` reads them

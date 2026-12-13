@@ -1,8 +1,8 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // Copyright (C) 2026 da1sh1n
-// This file is part of Romzeta, licensed under the GNU General Public License
-// v3.0 or later. Romzeta comes with ABSOLUTELY NO WARRANTY. See the LICENSE file
-// or <https://www.gnu.org/licenses/> for details.
+// This file is part of Romzeta, licensed under the PolyForm Noncommercial
+// License 1.0.0. Romzeta comes with NO WARRANTY. See the LICENSE file or
+// <https://polyformproject.org/licenses/noncommercial/1.0.0> for details.
 
 //! Finds, installs and removes the listener: the folder under
 //! `%LOCALAPPDATA%`, the `HKCU\...\Run` entry, and any install left behind by
@@ -14,8 +14,10 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use common::cartridge::LISTENER_NAME;
+
 use crate::autoplay;
-use crate::constants::{AUTOSTART_NAME, EXE_NAME, STALE_CONFIG_FILE};
+use crate::constants::{AUTOSTART_NAME, STALE_CONFIG_FILE};
 use crate::payload;
 
 /// `%LOCALAPPDATA%\Romzeta` — the listener's home, and the only place this
@@ -66,10 +68,10 @@ pub fn find() -> Vec<Installed> {
         // A legacy list that happens to name the current folder (if the two ever
         // coincide on some future layout) must not produce two rows for it.
         .filter(|(dir, legacy)| !legacy || Some(dir) != home.as_ref())
-        .filter(|(dir, _)| dir.join(EXE_NAME).is_file())
+        .filter(|(dir, _)| dir.join(LISTENER_NAME).is_file())
         .map(|(dir, legacy)| Installed {
             autostart: platform::autostartTarget()
-                .is_some_and(|target| samePath(&target, &dir.join(EXE_NAME))),
+                .is_some_and(|target| samePath(&target, &dir.join(LISTENER_NAME))),
             legacy,
             dir,
         })
@@ -89,7 +91,7 @@ pub fn install(start_now: bool, suppress_autoplay: bool) -> Result<Vec<String>, 
         return Err(defect);
     }
     let dir = installDir().ok_or("This account has no %LOCALAPPDATA% to install into.")?;
-    let exe = dir.join(EXE_NAME);
+    let exe = dir.join(LISTENER_NAME);
     let mut done = Vec::new();
 
     // Anything an earlier build left elsewhere is cleared out *before* the
@@ -110,7 +112,7 @@ pub fn install(start_now: bool, suppress_autoplay: bool) -> Result<Vec<String>, 
         ));
     }
 
-    fs::write(&exe, payload::listener()?)
+    common::paths::replaceFile(&exe, &payload::listener()?)
         .map_err(|e| format!("{} could not be written: {e}", exe.display()))?;
     done.push(format!("Installed {}", exe.display()));
 
@@ -185,7 +187,7 @@ pub fn uninstall(dir: &Path) -> Result<Vec<String>, String> {
 /// with a stray legacy copy must not have its working install's login entry
 /// removed as a side effect of cleaning that copy up.
 fn removeInstall(dir: &Path) -> Result<Vec<String>, String> {
-    let exe = dir.join(EXE_NAME);
+    let exe = dir.join(LISTENER_NAME);
     let mut done = Vec::new();
 
     if platform::autostartTarget().is_some_and(|target| samePath(&target, &exe)) {
@@ -196,11 +198,17 @@ fn removeInstall(dir: &Path) -> Result<Vec<String>, String> {
     if stopped > 0 {
         done.push(format!("Stopped {stopped} running listener(s)"));
     }
-    if dir.is_dir() {
-        fs::remove_dir_all(dir)
-            .map_err(|e| format!("{} could not be removed: {e}", dir.display()))?;
-        done.push(format!("Removed {}", dir.display()));
+    // The listener's own files only: the folder also holds the keeper's lease
+    // and the logs, which are not the listener's to take.
+    for file in [&exe, &dir.join(STALE_CONFIG_FILE)] {
+        if file.is_file() {
+            fs::remove_file(file)
+                .map_err(|e| format!("{} could not be removed: {e}", file.display()))?;
+            done.push(format!("Removed {}", file.display()));
+        }
     }
+    // Gone only if nothing else is left in it.
+    let _ = fs::remove_dir(dir);
     Ok(done)
 }
 
@@ -215,7 +223,7 @@ fn removeInstall(dir: &Path) -> Result<Vec<String>, String> {
 fn takeOverLegacyInstalls() -> Vec<String> {
     let mut done = Vec::new();
     for dir in legacyDirs() {
-        if !dir.join(EXE_NAME).is_file() {
+        if !dir.join(LISTENER_NAME).is_file() {
             continue;
         }
         done.push(format!("Found an older install in {}", dir.display()));

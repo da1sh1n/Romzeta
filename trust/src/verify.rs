@@ -1,8 +1,8 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // Copyright (C) 2026 da1sh1n
-// This file is part of Romzeta, licensed under the GNU General Public License
-// v3.0 or later. Romzeta comes with ABSOLUTELY NO WARRANTY. See the LICENSE file
-// or <https://www.gnu.org/licenses/> for details.
+// This file is part of Romzeta, licensed under the PolyForm Noncommercial
+// License 1.0.0. Romzeta comes with NO WARRANTY. See the LICENSE file or
+// <https://polyformproject.org/licenses/noncommercial/1.0.0> for details.
 
 //! Opens a file, confirms it carries a signature block before its bytes ever
 //! reach memory, and attests it — the sequence the installer and the listener
@@ -14,6 +14,7 @@ use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 
+use crate::constants::MAX_SIGNED_BYTES;
 use crate::{Anchor, Attested, Refusal, attest};
 
 /// Why a file's signature could not even be checked. A missing signature
@@ -76,6 +77,15 @@ fn readSigned(path: &Path, exclusive: bool) -> Result<(Vec<u8>, File), FileRefus
     // refused the same way whether or not it was read first.
     if !sigblock::hasBlock(&mut file).map_err(|e| FileRefusal::Unreadable(e.to_string()))? {
         return Err(FileRefusal::Signature(Refusal::Unsigned));
+    }
+    let size = file
+        .metadata()
+        .map_err(|e| FileRefusal::Unreadable(e.to_string()))?
+        .len();
+    if size > MAX_SIGNED_BYTES {
+        return Err(FileRefusal::Unreadable(format!(
+            "it is {size} bytes, more than the {MAX_SIGNED_BYTES} a signed program may be"
+        )));
     }
     file.seek(SeekFrom::Start(0))
         .map_err(|e| FileRefusal::Unreadable(e.to_string()))?;

@@ -1,8 +1,8 @@
 [package]
 name = "trust"
-version = "0.2.0"
+version = "0.2.1"
 edition = "2024"
-license = "GPL-3.0-or-later"
+license = "PolyForm-Noncommercial-1.0.0"
 
 # The decision "may this binary run?", in one place, for the listener and the
 # installer both. Kept out of sigblock because that crate links into build

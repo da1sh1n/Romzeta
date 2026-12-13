@@ -1,8 +1,8 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // Copyright (C) 2026 da1sh1n
-// This file is part of Romzeta, licensed under the GNU General Public License
-// v3.0 or later. Romzeta comes with ABSOLUTELY NO WARRANTY. See the LICENSE file
-// or <https://www.gnu.org/licenses/> for details.
+// This file is part of Romzeta, licensed under the PolyForm Noncommercial
+// License 1.0.0. Romzeta comes with NO WARRANTY. See the LICENSE file or
+// <https://polyformproject.org/licenses/noncommercial/1.0.0> for details.
 
 //! Whether a signature makes a binary safe to run, against generated keys and
 //! real signatures.
@@ -13,8 +13,12 @@
 
 mod common;
 
-use common::{checks, runTest, verdict};
-use trust::constants::{INSTALLER_ROLE, LAUNCHER_ROLE};
+use std::fs::{self, File, OpenOptions};
+use std::io::Write;
+
+use common::{Scratch, checks, runTest, verdict};
+use trust::constants::{INSTALLER_ROLE, LAUNCHER_ROLE, MAX_SIGNED_BYTES};
+use trust::verify::{FileRefusal, verifyAndHold};
 use trust::{Anchor, Attested, Refusal, attest};
 
 const EXE: &[u8] = b"MZ\x90\x00 pretend this is a launcher";
@@ -32,13 +36,7 @@ struct Key {
 fn aKey() -> Key {
     let pair = minisign::KeyPair::generate_unencrypted_keypair().expect("keypair");
     let boxed = pair.pk.to_box().expect("public key").to_string();
-    // The `.pub` format is a comment line then the key. Same rule as
-    // `xtask::keys::base64Line`: take the last line that is neither blank nor
-    // the comment, rather than trusting the line count.
-    let public = boxed
-        .lines()
-        .map(str::trim)
-        .rfind(|line| !line.is_empty() && !line.starts_with("untrusted comment:"))
+    let public = trust::keyfile::keyLine(&boxed)
         .expect("a key line")
         .to_string();
     Key {
@@ -229,5 +227,62 @@ fn no_anchors_means_nothing_is_trusted() {
         let key = aKey();
         let signed = signedBy(&key, "romzeta-launcher 0.2.1 2026-07-30");
         verdict(outcome(attest(&signed, &[], LAUNCHER_ROLE)), "Untrusted")
+    });
+}
+
+// ========== From A File ==========
+
+/// The path the listener takes: open, hold, read, attest.
+#[test]
+fn a_signed_launcher_on_disk_is_attested_and_held() {
+    runTest(|| {
+        let key = aKey();
+        let dir = Scratch::new("attest-file");
+        let path = dir.join("launcher.exe");
+        fs::write(&path, signedBy(&key, "romzeta-launcher 0.2.1 2026-07-30"))
+            .expect("could not write the signed stand-in");
+
+        let answer =
+            verifyAndHold(&path, &anchors(&key), LAUNCHER_ROLE).map(|(attested, _)| attested);
+        let found = match answer {
+            Ok(attested) => outcome(Ok(attested)),
+            Err(FileRefusal::Signature(refusal)) => outcome(Err(refusal)),
+            Err(FileRefusal::Missing) => "Missing".to_owned(),
+            Err(FileRefusal::Unreadable(e)) => format!("Unreadable({e})"),
+        };
+        verdict(found, "romzeta-launcher 0.2.1 by dev")
+    });
+}
+
+/// A signature block on the end of a file too big to read is refused unread.
+#[test]
+fn an_oversized_file_is_refused_before_it_is_read() {
+    runTest(|| {
+        let key = aKey();
+        let dir = Scratch::new("attest-oversized");
+        let path = dir.join("launcher.exe");
+        let signed = signedBy(&key, "romzeta-launcher 0.2.1 2026-07-30");
+        let block = &signed[EXE.len()..];
+
+        // Sparse up to the cap, then the real block, so the footer is valid.
+        let file = File::create(&path).expect("could not create the oversized stand-in");
+        file.set_len(MAX_SIGNED_BYTES + 1)
+            .expect("could not size the stand-in");
+        drop(file);
+        OpenOptions::new()
+            .append(true)
+            .open(&path)
+            .and_then(|mut file| file.write_all(block))
+            .expect("could not append the block");
+
+        let mut proved = checks();
+        proved.expect(
+            matches!(
+                verifyAndHold(&path, &anchors(&key), LAUNCHER_ROLE),
+                Err(FileRefusal::Unreadable(_))
+            ),
+            "a file past MAX_SIGNED_BYTES is refused as unreadable",
+        );
+        proved.verdict()
     });
 }
